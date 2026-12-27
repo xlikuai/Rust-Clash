@@ -895,7 +895,7 @@ fn packet(bytes: &[u8]) {
                 // stale pixels are actually possible.
                 let paint_key = (
                     data.page,
-                    data.language.clone(),
+                    data.language.as_str().to_owned(),
                     data.appearance,
                     data.dark,
                     data.accent,
