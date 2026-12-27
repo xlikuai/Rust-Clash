@@ -6,6 +6,7 @@ import { GeometryTarget } from "../components/geometry.slint";
 import { UiData, UiActions, Intent } from "../state.slint";
 import { PageScroll, Label, Caption, Paragraph, Heading, Panel, ContentPanel, ActionButton, Field, Select, SettingRow, Divider, CircleSwatch } from "../components/controls.slint";
 import { CopyButton } from "../components/desktop-copy.slint";
+import { RuleTypeText } from "../components/rule-type.slint";
 import { YamlDocument } from "../components/yaml-document.slint";
 export component AppDialog inherits Rectangle {
     property <length> action-width: max(88px, max(copy-measure.preferred-width, max(disconnect-measure.preferred-width, dismiss-measure.preferred-width)) + 28px);
@@ -118,13 +119,13 @@ export component AppDialog inherits Rectangle {
                                 spacing: Theme.page-gap;
                                 HorizontalLayout { cross-axis-alignment: center; spacing: Theme.content-gap;
                                     Caption { text: @tr("类型"); width: 80px; }
-                                    Select { geometry-key: "rule-kind"; modal-control: true; value: UiData.rule-kind; options: UiData.rule-types; selected(index, value) => { UiActions.dispatch(Intent.rule-kind, value, ""); } }
+                                    Select { geometry-key: "rule-kind"; modal-control: true; value: UiData.rule-kind; options: UiData.rule-types; display-value(value) => { RuleTypeText.label(value) } selected(index, value) => { UiActions.dispatch(Intent.rule-kind, value, ""); } }
                                 }
                                 payload-disclosure := Disclosure {
                                     expanded: UiData.rule-kind != "MATCH";
                                     if payload-disclosure.mounted: HorizontalLayout { cross-axis-alignment: center; spacing: Theme.content-gap;
                                         Caption { text: @tr("匹配内容"); width: 80px; }
-                                        Field { modal-control: true; accepted => { if UiData.modal-can-accept && !UiData.working && !UiData.exiting { UiActions.dispatch(Intent.confirm, "", ""); } } focus-id: "rule-payload"; text <=> UiData.rule-payload; edited(value) => { UiActions.dispatch(Intent.rule-payload, value, ""); } }
+                                        Field { modal-control: true; accepted => { if UiData.modal-can-accept && !UiData.working && !UiData.exiting { UiActions.dispatch(Intent.confirm, "", ""); } } focus-id: "rule-payload"; placeholder: RuleTypeText.placeholder(UiData.rule-kind); text <=> UiData.rule-payload; edited(value) => { UiActions.dispatch(Intent.rule-payload, value, ""); } }
                                     }
                                 }
                                 HorizontalLayout { cross-axis-alignment: center; spacing: Theme.content-gap;
@@ -133,7 +134,7 @@ export component AppDialog inherits Rectangle {
                                 }
                                 no-resolve-disclosure := Disclosure {
                                     expanded: UiData.rule-kind == "GEOIP" || UiData.rule-kind == "IP-CIDR" || UiData.rule-kind == "IP-CIDR6" || UiData.rule-kind == "IP-ASN" || UiData.rule-kind == "RULE-SET";
-                                    if no-resolve-disclosure.mounted: SettingRow { modal-control: true; title: "no-resolve"; checked: UiData.rule-no-resolve; toggled(value) => { UiActions.dispatch(Intent.rule-no-resolve, value ? "true" : "false", ""); } }
+                                    if no-resolve-disclosure.mounted: SettingRow { modal-control: true; title: "no-resolve"; description: @tr("匹配此规则时不额外解析域名"); checked: UiData.rule-no-resolve; toggled(value) => { UiActions.dispatch(Intent.rule-no-resolve, value ? "true" : "false", ""); } }
                                 }
                             }
                             HorizontalLayout { cross-axis-alignment: center; spacing: Theme.content-gap;

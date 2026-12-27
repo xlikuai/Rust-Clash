@@ -1718,3 +1718,57 @@ msgstr "The built-in Direct profile has fixed rules."
 msgctxt "verb"
 msgid "更新"
 msgstr "Update"
+
+msgid "匹配完整域名 (DOMAIN)"
+msgstr "Exact domain (DOMAIN)"
+
+msgid "匹配域名后缀 (DOMAIN-SUFFIX)"
+msgstr "Domain suffix (DOMAIN-SUFFIX)"
+
+msgid "匹配域名关键词 (DOMAIN-KEYWORD)"
+msgstr "Domain keyword (DOMAIN-KEYWORD)"
+
+msgid "匹配域名正则表达式 (DOMAIN-REGEX)"
+msgstr "Domain regular expression (DOMAIN-REGEX)"
+
+msgid "匹配 GeoSite 内的域名 (GEOSITE)"
+msgstr "Domain in a GeoSite category (GEOSITE)"
+
+msgid "匹配 GeoIP 国家/地区 (GEOIP)"
+msgstr "GeoIP country/region (GEOIP)"
+
+msgid "匹配 IPv4 地址段 (IP-CIDR)"
+msgstr "IPv4 CIDR range (IP-CIDR)"
+
+msgid "匹配 IPv6 地址段 (IP-CIDR6)"
+msgstr "IPv6 CIDR range (IP-CIDR6)"
+
+msgid "匹配 IP 所属 ASN (IP-ASN)"
+msgstr "Autonomous system number (IP-ASN)"
+
+msgid "匹配来源 IP 地址段 (SRC-IP-CIDR)"
+msgstr "Source IP CIDR range (SRC-IP-CIDR)"
+
+msgid "匹配来源端口 (SRC-PORT)"
+msgstr "Source port (SRC-PORT)"
+
+msgid "匹配目标端口 (DST-PORT)"
+msgstr "Destination port (DST-PORT)"
+
+msgid "匹配网络类型 TCP/UDP (NETWORK)"
+msgstr "Network type, TCP/UDP (NETWORK)"
+
+msgid "匹配入站端口 (IN-PORT)"
+msgstr "Inbound port (IN-PORT)"
+
+msgid "匹配入站类型 (IN-TYPE)"
+msgstr "Inbound type (IN-TYPE)"
+
+msgid "匹配规则集 (RULE-SET)"
+msgstr "Rule set (RULE-SET)"
+
+msgid "匹配 DSCP 标记 (DSCP)"
+msgstr "DSCP value (DSCP)"
+
+msgid "兜底匹配所有流量 (MATCH)"
+msgstr "Match all remaining traffic (MATCH)"

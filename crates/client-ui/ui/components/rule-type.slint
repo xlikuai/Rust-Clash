@@ -1,0 +1,48 @@
+// Display labels for the rule-type editor dropdown. The stored value stays
+// the raw mihomo keyword (see FORM_TYPES in client-core); only the form
+// shows these explanations. Rule lists keep the English keyword badge.
+export global RuleTypeText {
+    pure public function label(value: string) -> string {
+        if value == "DOMAIN" { return @tr("匹配完整域名 (DOMAIN)"); }
+        if value == "DOMAIN-SUFFIX" { return @tr("匹配域名后缀 (DOMAIN-SUFFIX)"); }
+        if value == "DOMAIN-KEYWORD" { return @tr("匹配域名关键词 (DOMAIN-KEYWORD)"); }
+        if value == "DOMAIN-REGEX" { return @tr("匹配域名正则表达式 (DOMAIN-REGEX)"); }
+        if value == "GEOSITE" { return @tr("匹配 GeoSite 内的域名 (GEOSITE)"); }
+        if value == "GEOIP" { return @tr("匹配 GeoIP 国家/地区 (GEOIP)"); }
+        if value == "IP-CIDR" { return @tr("匹配 IPv4 地址段 (IP-CIDR)"); }
+        if value == "IP-CIDR6" { return @tr("匹配 IPv6 地址段 (IP-CIDR6)"); }
+        if value == "IP-ASN" { return @tr("匹配 IP 所属 ASN (IP-ASN)"); }
+        if value == "SRC-IP-CIDR" { return @tr("匹配来源 IP 地址段 (SRC-IP-CIDR)"); }
+        if value == "SRC-PORT" { return @tr("匹配来源端口 (SRC-PORT)"); }
+        if value == "DST-PORT" { return @tr("匹配目标端口 (DST-PORT)"); }
+        if value == "NETWORK" { return @tr("匹配网络类型 TCP/UDP (NETWORK)"); }
+        if value == "IN-PORT" { return @tr("匹配入站端口 (IN-PORT)"); }
+        if value == "IN-TYPE" { return @tr("匹配入站类型 (IN-TYPE)"); }
+        if value == "RULE-SET" { return @tr("匹配规则集 (RULE-SET)"); }
+        if value == "DSCP" { return @tr("匹配 DSCP 标记 (DSCP)"); }
+        if value == "MATCH" { return @tr("兜底匹配所有流量 (MATCH)"); }
+        return value;
+    }
+
+    // Example payload per type for the editor field placeholder.
+    pure public function placeholder(value: string) -> string {
+        if value == "DOMAIN" { return "www.google.com"; }
+        if value == "DOMAIN-SUFFIX" { return "google.com"; }
+        if value == "DOMAIN-KEYWORD" { return "google"; }
+        if value == "DOMAIN-REGEX" { return "^.*\\.google\\.com$"; }
+        if value == "GEOSITE" { return "cn"; }
+        if value == "GEOIP" { return "CN"; }
+        if value == "IP-CIDR" { return "192.168.0.0/16"; }
+        if value == "IP-CIDR6" { return "::1/128"; }
+        if value == "IP-ASN" { return "13335"; }
+        if value == "SRC-IP-CIDR" { return "192.168.1.0/24"; }
+        if value == "SRC-PORT" { return "1000-2000"; }
+        if value == "DST-PORT" { return "443"; }
+        if value == "NETWORK" { return "tcp"; }
+        if value == "IN-PORT" { return "7890"; }
+        if value == "IN-TYPE" { return "SOCKS"; }
+        if value == "RULE-SET" { return "my-rule-set"; }
+        if value == "DSCP" { return "46"; }
+        return "";
+    }
+}

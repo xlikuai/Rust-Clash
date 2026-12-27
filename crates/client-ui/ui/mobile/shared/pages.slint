@@ -423,7 +423,7 @@ export component MobileSubscriptions inherits PageSurface {
                     clicked => { YamlDocument.open(2, profile.id); }
                 }
                 HorizontalLayout { spacing: MobileTypography.small-gap;
-                    MButton { geometry-key: "profile-update:" + profile.id; text: @tr("verb" => "更新"); compact: true; quiet: true; enabled: !profile.local && !profile.builtin && card.mutable;
+                    MButton { geometry-key: "profile-update:" + profile.id; text: @tr("verb" => "更新"); compact: true; quiet: true; enabled: !profile.builtin && card.mutable;
                         clicked => { MobileActions.request(MobileIntent.update-profile, profile.id, ""); }
                     }
                     MButton { geometry-key: "profile-edit:" + profile.id; text: @tr("编辑"); compact: true; quiet: true; enabled: !profile.builtin && card.mutable;
