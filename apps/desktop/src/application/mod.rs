@@ -2992,6 +2992,15 @@ impl App {
                     } else {
                         self.page.scope()
                     };
+                    // Static pages (settings, profiles, tests) only need
+                    // the sidebar counters refreshed; polling mihomo and
+                    // repainting every second there is pure CPU cost.
+                    if self.visible && matches!(scope, Scope::Other) {
+                        self.hidden_ticks = (self.hidden_ticks + 1) % 3;
+                        if self.hidden_ticks != 0 {
+                            return overview;
+                        }
+                    }
                     return Task::batch([overview, self.dispatch_scope(Action::Refresh, scope)]);
                 }
                 return overview;

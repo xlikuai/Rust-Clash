@@ -32,6 +32,7 @@ struct Frontend {
     pending_copy: Rc<RefCell<Option<PendingCopy>>>,
     reclaim: Timer,
     theme_root: Option<std::path::PathBuf>,
+    paint_key: Option<(i32, String, i32, bool, i32, i32, i32, bool, bool, bool, i32)>,
 }
 struct PendingCopy {
     host_revision: i32,
@@ -751,6 +752,7 @@ pub fn run() -> anyhow::Result<()> {
             pending_copy,
             reclaim: Timer::default(),
             theme_root,
+            paint_key: None,
         })
     });
     let opened = output.clone();
@@ -884,7 +886,32 @@ fn packet(bytes: &[u8]) {
                     );
                 }
                 appearance(&data, &front.window, front.theme_root.as_deref());
-                repaint::invalidate(front.window.window());
+                // A full-window dirty region every second forces the
+                // software renderer to repaint the seasonal artwork,
+                // gradients and shadows even when only a speed figure
+                // changed. Slint already tracks dirty regions from the
+                // property changes apply() made; reserve the full
+                // invalidation for page/appearance switches, where
+                // stale pixels are actually possible.
+                let paint_key = (
+                    data.page,
+                    data.language.clone(),
+                    data.appearance,
+                    data.dark,
+                    data.accent,
+                    data.text_scale,
+                    data.theme_pack_revision,
+                    data.theme_pack_enabled,
+                    data.seasonal,
+                    data.seasonal_unlocked,
+                    data.seasonal_choice,
+                );
+                if front.paint_key.as_ref() != Some(&paint_key) {
+                    front.paint_key = Some(paint_key);
+                    repaint::invalidate(front.window.window());
+                } else {
+                    front.window.window().request_redraw();
+                }
                 if view_ready && let Some(view) = front.pending_view.take() {
                     view_state::restore(&view, &front.window);
                 }
