@@ -49,7 +49,7 @@ BEGIN
  BEGIN
   BLOCK "040904B0"
   BEGIN
-   VALUE "CompanyName", "Clash of Rust contributors\0"
+   VALUE "CompanyName", "Rust Clash\0"
    VALUE "FileDescription", "Rust Clash\0"
    VALUE "FileVersion", "{version}\0"
    VALUE "ProductName", "Rust Clash\0"

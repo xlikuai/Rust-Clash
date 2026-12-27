@@ -53,6 +53,7 @@ fn convert_row(kind: &str) -> String {
     }
 }
 fn main() {
+    windows_icon();
     let state = "../../crates/client-ui/ui/state.slint";
     let models = "../../crates/client-ui/ui/models.slint";
     println!("cargo:rerun-if-changed={state}");
@@ -145,4 +146,63 @@ fn main() {
         code,
     )
     .unwrap();
+}
+
+fn windows_icon() {
+    use std::process::Command;
+    println!("cargo:rerun-if-changed=../../resources/icons/app.ico");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let icon = root
+        .join("../../resources/icons/app.ico")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap();
+    let source = out.join("app.rc");
+    fs::write(
+        &source,
+        format!(
+            "1 ICON \"{icon}\"\n1 VERSIONINFO\nFILETYPE 1\nBEGIN\n BLOCK \"StringFileInfo\"\n BEGIN\n  BLOCK \"040904B0\"\n  BEGIN\n   VALUE \"CompanyName\", \"Rust Clash\\0\"\n   VALUE \"FileDescription\", \"Rust Clash UI\\0\"\n   VALUE \"FileVersion\", \"{version}\\0\"\n   VALUE \"ProductName\", \"Rust Clash\\0\"\n   VALUE \"ProductVersion\", \"{version}\\0\"\n   VALUE \"OriginalFilename\", \"Rust Clash UI.exe\\0\"\n  END\n END\n BLOCK \"VarFileInfo\"\n BEGIN\n  VALUE \"Translation\", 0x0409, 1200\n END\nEND\n"
+        ),
+    )
+    .unwrap();
+    let resource = out.join("app.res");
+    let compiler = std::env::var_os("RC").map(PathBuf::from).unwrap_or_else(|| {
+        if Command::new("rc.exe").arg("/?").output().is_ok() {
+            return "rc.exe".into();
+        }
+        let sdk = std::env::var_os("WindowsSdkDir")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(
+                    std::env::var_os("ProgramFiles(x86)")
+                        .expect("Windows SDK location unavailable"),
+                )
+                .join("Windows Kits/10")
+            });
+        let mut versions: Vec<_> = fs::read_dir(sdk.join("bin"))
+            .expect("Windows SDK is required")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("x64/rc.exe"))
+            .filter(|path| path.is_file())
+            .collect();
+        versions.sort();
+        versions.pop().expect("Windows SDK rc.exe is required")
+    });
+    let status = Command::new(compiler)
+        .arg("/nologo")
+        .arg("/fo")
+        .arg(&resource)
+        .arg(&source)
+        .status()
+        .expect("Windows SDK resource compiler unavailable");
+    assert!(status.success(), "Windows icon resource compilation failed");
+    println!(
+        "cargo:rustc-link-arg-bin=clash-desktop-ui={}",
+        resource.display()
+    );
 }

@@ -2,10 +2,7 @@ import { Theme } from "../theme/palette.slint";
 import { Motion } from "motion.slint";
 
 export component BrandIcon inherits Image {
-    source: Theme.seasonal ? Theme.pack-cat
-        : @image-url("../../../../resources/icons/app.png");
-    colorize: Theme.seasonal ? transparent : Theme.accent;
-    animate colorize { duration: Motion.appearance; enabled: Motion.active && !Theme.seasonal; }
+    source: @image-url("../../../../resources/icons/app.png");
 }
 
 export component Wordmark inherits Rectangle {

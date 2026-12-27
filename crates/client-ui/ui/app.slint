@@ -67,8 +67,7 @@ export component AppWindow inherits Window {
     min-height: root.window-min-height;
     default-font-family: "Source Han Sans CN";
     default-font-size: Theme.body-size;
-    icon: Theme.seasonal ? Theme.pack-cat
-        : @image-url("../../../resources/icons/app.png");
+    icon: @image-url("../../../resources/icons/app.png");
     property <int> appearance: UiData.appearance;
     property <float> font-scale: UiData.text-scale / 100.0;
     changed dark => { Theme.system-dark = root.dark; }
