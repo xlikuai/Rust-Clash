@@ -1117,11 +1117,21 @@ impl Session {
             .context("订阅不存在")?
             .clone();
         ensure!(!profile.is_default(), "默认直连配置不能编辑");
-        ensure!(!profile.is_local(), "本地配置没有更新地址");
-        let (raw, usage) = self
-            .download_subscription(&profile.source)
-            .await
-            .context("订阅更新失败，已保留原配置与运行状态")?;
+        // Local profiles update by re-reading the source file, mirroring the
+        // desktop import path; a missing/unreadable file keeps the old copy.
+        let (raw, usage) = if profile.is_local() {
+            ensure!(
+                !profile.source.trim().is_empty(),
+                "本地配置没有可重新读取的文件路径，请重新导入"
+            );
+            let raw = core::config::read_profile(std::path::Path::new(profile.source.trim()))
+                .context("重新读取本地文件失败，已保留原配置与运行状态")?;
+            (raw, None)
+        } else {
+            self.download_subscription(&profile.source)
+                .await
+                .context("订阅更新失败，已保留原配置与运行状态")?
+        };
         core::runtime::diagnostics::stage("apply");
         self.save_profile_content(Some(id), &profile.name, &profile.source, raw, usage)
     }
@@ -2548,14 +2558,12 @@ mod tests {
                 .await
                 .unwrap();
             let id = session.profiles.last().unwrap().id.clone();
-            assert!(
-                session
-                    .update_profile(&id)
-                    .await
-                    .unwrap_err()
-                    .to_string()
-                    .contains("本地配置没有更新地址")
-            );
+            let error = session.update_profile(&id).await.unwrap_err().to_string();
+            if source.is_empty() {
+                assert!(error.contains("没有可重新读取的文件路径"), "{error}");
+            } else {
+                assert!(error.contains("重新读取本地文件失败"), "{error}");
+            }
             session
                 .save_profile(Some(&id), "Renamed", source, None)
                 .await
@@ -2574,6 +2582,37 @@ mod tests {
                 raw
             );
         }
+    }
+
+    #[tokio::test]
+    async fn updating_a_local_profile_rereads_its_source_file() {
+        let root = tempfile::tempdir().unwrap();
+        let mut session = Session::open(root.path().into(), Arc::new(Fake)).unwrap();
+        let source = root.path().join("imported.yaml");
+        let original = "proxies: []\nrules: ['MATCH,DIRECT']\n";
+        std::fs::write(&source, original).unwrap();
+        session
+            .save_profile(None, "Imported", &source.to_string_lossy(), Some(original))
+            .await
+            .unwrap();
+        let id = session.profiles.last().unwrap().id.clone();
+        let stored = |session: &Session| {
+            core::config::read_profile(&session.store.profile_path(&id).unwrap()).unwrap()
+        };
+        // Replacing the file and updating picks up the new content.
+        let updated = "proxies: []\nrules: ['DOMAIN,example.test,DIRECT', 'MATCH,DIRECT']\n";
+        std::fs::write(&source, updated).unwrap();
+        session.update_profile(&id).await.unwrap();
+        assert_eq!(stored(&session), updated);
+        // Invalid new content is rejected and the previous copy is kept.
+        std::fs::write(&source, ":\n\t- [").unwrap();
+        assert!(session.update_profile(&id).await.is_err());
+        assert_eq!(stored(&session), updated);
+        // A deleted source file errors and still keeps the previous copy.
+        std::fs::remove_file(&source).unwrap();
+        let error = session.update_profile(&id).await.unwrap_err().to_string();
+        assert!(error.contains("重新读取本地文件失败"), "{error}");
+        assert_eq!(stored(&session), updated);
     }
 
     #[tokio::test]

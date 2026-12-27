@@ -15,7 +15,7 @@ component ProfileActions inherits HorizontalLayout {
     property <bool> mutable: !UiData.working && !UiData.protected && !UiData.protection-pending;
     spacing: 4px; alignment: start; horizontal-stretch: 0;
     ActionButton { text: root.profile.active ? @tr("使用中") : @tr("使用"); geometry-key: "profile-use:" + root.profile.id; compact: true; primary: !root.profile.active; selected: root.profile.active; opacity: root.profile.active || self.enabled ? 1 : 0.5; enabled: !root.profile.active && root.mutable; clicked => { UiActions.dispatch(Intent.activate-profile, root.profile.id, ""); } }
-    ActionButton { text: @tr("verb" => "更新"); geometry-key: "profile-update:" + root.profile.id; compact: true; quiet: true; enabled: !root.profile.local && !root.profile.builtin && root.mutable; clicked => { UiActions.dispatch(Intent.update-profile, root.profile.id, ""); } }
+    ActionButton { text: @tr("verb" => "更新"); geometry-key: "profile-update:" + root.profile.id; compact: true; quiet: true; enabled: !root.profile.builtin && root.mutable; clicked => { UiActions.dispatch(Intent.update-profile, root.profile.id, ""); } }
     ActionButton { text: @tr("编辑"); geometry-key: "profile-edit:" + root.profile.id; compact: true; quiet: true; enabled: !root.profile.builtin && root.mutable; clicked => { UiActions.dispatch(Intent.edit-profile, root.profile.id, ""); } }
     ActionButton { text: root.expanded ? @tr("收起") : @tr("详情"); geometry-key: "profile-detail:" + root.profile.id; compact: true; quiet: true; clicked => { root.details(); } }
 }
