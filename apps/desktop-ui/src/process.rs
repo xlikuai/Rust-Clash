@@ -601,10 +601,18 @@ pub fn run() -> anyhow::Result<()> {
                     send(&native, UiEvent::Focused);
                 }
                 WindowEvent::Occluded(false) => repaint::invalidate(native_window),
+                WindowEvent::Occluded(true) => {
+                    Timer::single_shot(Duration::from_secs(2), || {
+                        clash_desktop_shell::platform::memory::release_unused_heap();
+                    });
+                }
                 WindowEvent::Focused(false) => {
                     let document = window.global::<YamlDocument>();
                     document.set_pointer_held(false);
                     document.set_selecting(false);
+                    Timer::single_shot(Duration::from_secs(5), || {
+                        clash_desktop_shell::platform::memory::release_unused_heap();
+                    });
                 }
                 WindowEvent::MouseInput {
                     state,

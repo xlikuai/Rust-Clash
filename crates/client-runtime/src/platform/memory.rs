@@ -63,10 +63,11 @@ pub fn release_unused_heap() {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::{
-            Memory::{HeapOptimizeResources, HeapSetInformation},
+            Memory::{HeapOptimizeResources, HeapSetInformation, SetProcessWorkingSetSize},
             SystemServices::{
                 HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION,
             },
+            Threading::GetCurrentProcess,
         };
         let information = HEAP_OPTIMIZE_RESOURCES_INFORMATION {
             Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,
@@ -82,6 +83,11 @@ pub fn release_unused_heap() {
                 (&information as *const HEAP_OPTIMIZE_RESOURCES_INFORMATION).cast(),
                 std::mem::size_of_val(&information),
             );
+            // Heap optimization alone leaves freed pages resident, so the
+            // working set (what Task Manager shows) stays at its high-water
+            // mark after heavy pages. Trimming returns those pages; live
+            // pages fault back in on demand.
+            SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
         }
     }
 }
