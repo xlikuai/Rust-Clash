@@ -157,9 +157,18 @@ export component ProgressTrack inherits Rectangle {
     height: 3px; vertical-stretch: 0; clip: true; background: root.track;
     animate background { duration: Motion.appearance; enabled: Motion.active; }
     if !root.indeterminate: Rectangle { x: 0px; y: 0px; width: parent.width * root.displayed; height: parent.height; background: root.fill; }
+    // Stepped by a 100ms timer instead of animation-tick(): a tick binding
+    // forces a redraw on every display frame, and with the software
+    // renderer each redraw repaints shadows/gradients at 60fps.
+    property <float> phase;
+    Timer {
+        interval: 100ms;
+        running: root.indeterminate && Motion.active;
+        triggered => { root.phase = mod(root.phase + 1 / 14, 1); }
+    }
     if root.indeterminate: Rectangle {
         width: parent.width * 0.25; height: parent.height; background: root.fill;
-        x: Motion.active ? (parent.width + self.width) * mod(animation-tick(), 1400ms) / 1400ms - self.width : parent.width * 0.375;
+        x: Motion.active ? (parent.width + self.width) * root.phase - self.width : parent.width * 0.375;
     }
 }
 
@@ -168,8 +177,14 @@ export component BusySpinner inherits Rectangle {
     in property <length> size: 14px;
     in property <color> fill: #c6613f;
     in property <color> track: self.fill.with-alpha(0.22);
-    property <angle> start: Motion.active ? mod(animation-tick(), 850ms) / 850ms * 360deg : -90deg;
+    // Stepped rotation (see ProgressTrack): no per-frame animation-tick.
+    property <angle> start: -90deg;
     property <angle> end: self.start + 115deg;
+    Timer {
+        interval: 100ms;
+        running: Motion.active;
+        triggered => { root.start = mod(root.start + 45deg, 360deg); }
+    }
     width: root.size;
     height: root.size;
     horizontal-stretch: 0;
@@ -205,11 +220,19 @@ export component BusySpinner inherits Rectangle {
 export component NoticeCountdown inherits ProgressTrack {
     in property <int> revision;
     in property <float> elapsed;
-    property <duration> started;
+    // Stepped by a 200ms timer instead of animation-tick(): the toast is
+    // mounted over a shadow-blurred panel, and a tick binding repainted
+    // it on every display frame for the whole 5s countdown.
+    property <float> fraction: 1;
     smooth: false;
-    value: clamp(1 - (animation-tick() - root.started) / 5s, 0, 1);
+    value: root.fraction;
     function reset() {
-        self.started = animation-tick() - root.elapsed * 1s;
+        self.fraction = clamp(1 - root.elapsed / 5, 0, 1);
+    }
+    Timer {
+        interval: 200ms;
+        running: root.fraction > 0;
+        triggered => { root.fraction = max(0, root.fraction - 0.04); }
     }
     init => { self.reset(); }
     changed revision => { self.reset(); }

@@ -758,8 +758,11 @@ impl App {
         set!(
             get_notice_elapsed,
             set_notice_elapsed,
+            // Whole seconds only: a fractional elapsed changed the frame
+            // bytes on every tick, defeating frame dedup and forcing an
+            // apply + redraw each second while a notice was up.
             self.notice_started
-                .map_or(0.0, |started| started.elapsed().as_secs_f32())
+                .map_or(0.0, |started| started.elapsed().as_secs() as f32)
         );
         text!(get_notice, set_notice, self.display_notice());
         text!(get_query, set_query, &self.query);

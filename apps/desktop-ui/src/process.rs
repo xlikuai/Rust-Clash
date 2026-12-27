@@ -909,9 +909,11 @@ fn packet(bytes: &[u8]) {
                 if front.paint_key.as_ref() != Some(&paint_key) {
                     front.paint_key = Some(paint_key);
                     repaint::invalidate(front.window.window());
-                } else {
-                    front.window.window().request_redraw();
                 }
+                // No unconditional request_redraw(): apply() property
+                // changes already schedule a redraw with dirty-region
+                // tracking. Forcing one per host frame repainted the
+                // software surface even when nothing visual changed.
                 if view_ready && let Some(view) = front.pending_view.take() {
                     view_state::restore(&view, &front.window);
                 }
