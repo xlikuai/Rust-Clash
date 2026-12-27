@@ -24,7 +24,11 @@ use ::windows::{
 };
 use anyhow::{Context, Result, ensure};
 use std::{path::Path, sync::Mutex, time::Duration};
-const APP_ID: &str = "org.clashofrust.desktop";
+// Renamed from the upstream AUMID: Windows caches the taskbar icon by
+// AUMID through the matching Start Menu shortcut, and the old identity
+// can resolve to a stale shortcut whose target no longer exists, which
+// shows a blank-page icon on the Windows 10 taskbar.
+const APP_ID: &str = "org.rustclash.desktop";
 const APP_ID_KEY: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
     pid: 5,
@@ -45,6 +49,12 @@ static REGISTERED: Mutex<bool> = Mutex::new(false);
 pub(super) fn prepare_process() -> Result<()> {
     // Set the window identity before Slint creates the first native window.
     unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(APP_ID)) }?;
+    // Register the identity and Start Menu shortcut up front, not only on
+    // the first toast: the taskbar takes the icon for this AUMID from that
+    // shortcut, so it must exist and point at the current executable
+    // before the window appears. Best effort; a failure here must not
+    // block startup.
+    let _ = with_apartment(ensure_registered);
     Ok(())
 }
 
@@ -154,12 +164,11 @@ fn register_identity() -> Result<()> {
     let directory = std::path::PathBuf::from(data).join("clash-of-rust/ClashOfRust/notifications");
     std::fs::create_dir_all(&directory)?;
     let icon = directory.join("app.png");
-    if !icon.is_file() {
-        std::fs::write(
-            &icon,
-            include_bytes!("../../../../../resources/icons/app.png"),
-        )?;
-    }
+    // Always refresh: an older build may have left a different icon here.
+    std::fs::write(
+        &icon,
+        include_bytes!("../../../../../resources/icons/app.png"),
+    )?;
     let (key, _) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
         .create_subkey(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))?;
     key.set_value("DisplayName", &"Rust Clash")?;
@@ -236,6 +245,14 @@ fn save_shortcut(path: &Path, executable: &Path) -> Result<()> {
     unsafe {
         let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         shortcut.SetPath(PCWSTR(exe.as_ptr()))?;
+        // Pin the icon explicitly instead of relying on Explorer resolving
+        // it from the target, which can fall back to a blank page when the
+        // cached shortcut target moved.
+        shortcut.SetIconLocation(PCWSTR(exe.as_ptr()), 0)?;
+        if let Some(parent) = executable.parent() {
+            let directory = wide(parent);
+            shortcut.SetWorkingDirectory(PCWSTR(directory.as_ptr()))?;
+        }
         shortcut.SetDescription(::windows::core::w!("Rust Clash"))?;
         let properties: IPropertyStore = shortcut.cast()?;
         let mut app_id = PROPVARIANT::default();
