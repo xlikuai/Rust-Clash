@@ -103,7 +103,7 @@ pub fn clear_collapsed_for_selected_group(
 /// their first position; entries without a name are skipped.
 pub fn group_order(raw: &str) -> Result<Vec<String>> {
     let map: yaml_serde::Mapping = yaml_serde::from_str(raw)?;
-    let mut order = Vec::new();
+    let mut order: Vec<String> = Vec::new();
     if let Some(Value::Sequence(groups)) = map.get(Value::from("proxy-groups")) {
         for group in groups {
             if let Some(name) = group.get("name").and_then(Value::as_str)

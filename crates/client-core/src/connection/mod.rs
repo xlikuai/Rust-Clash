@@ -222,8 +222,8 @@ impl ClosedConnections {
             .iter()
             .map(|entry| {
                 (
-                    entry.connection.id.as_ref(),
-                    entry.connection.start.as_ref(),
+                    entry.connection.id.to_string(),
+                    entry.connection.start.to_string(),
                 )
             })
             .collect();
@@ -231,7 +231,10 @@ impl ClosedConnections {
         for old in previous {
             if is_alive(old)
                 || known
-                    .binary_search(&(old.id.as_ref(), old.start.as_ref()))
+                    .binary_search_by(|(id, start)| {
+                        (id.as_str(), start.as_str())
+                            .cmp(&(old.id.as_ref(), old.start.as_ref()))
+                    })
                     .is_ok()
             {
                 continue;
