@@ -31,6 +31,7 @@ struct Frontend {
     revision: Rc<Cell<u64>>,
     pending_copy: Rc<RefCell<Option<PendingCopy>>>,
     reclaim: Timer,
+    periodic_reclaim: Timer,
     theme_root: Option<std::path::PathBuf>,
     paint_key: Option<(i32, String, i32, bool, i32, i32, i32, bool, bool, bool, i32)>,
 }
@@ -744,6 +745,17 @@ pub fn run() -> anyhow::Result<()> {
         });
     let initial_view = if view_ready { view.clone() } else { None };
     let weak = window.as_weak();
+    // Periodic bloat check: reclaim used to fire only on focus loss or
+    // occlusion, so a focused proxies page kept its heap high-water mark
+    // (~370MB) indefinitely. release_unused_heap self-gates (30s throttle,
+    // trims only above 192MB), so this timer is a cheap no-op on ordinary
+    // pages and bounds the peak within half a minute on heavy ones.
+    let periodic_reclaim = Timer::default();
+    periodic_reclaim.start(
+        slint::TimerMode::Repeated,
+        Duration::from_secs(30),
+        clash_desktop_shell::platform::memory::release_unused_heap,
+    );
     FRONTEND.with(|slot| {
         *slot.borrow_mut() = Some(Frontend {
             window,
@@ -753,6 +765,7 @@ pub fn run() -> anyhow::Result<()> {
             revision,
             pending_copy,
             reclaim: Timer::default(),
+            periodic_reclaim,
             theme_root,
             paint_key: None,
         })
@@ -880,12 +893,19 @@ fn packet(bytes: &[u8]) {
                     .iter()
                     .map(|group| group.nodes.row_count())
                     .sum();
-                // No reclaim on page switch: trimming right after landing
-                // on a heavy page (proxies) evicted its live glyph/card
-                // pages and the next repaint faulted them back, a recurring
-                // CPU spike upstream does not have. Occlusion/unfocus
-                // reclaim still covers the idle case.
-                let _ = (old_page, nodes, old_nodes);
+                // Upstream reclaim on page switch / node shrink, restored:
+                // it is safe now because release_unused_heap is throttled
+                // (30s) and only trims the working set above 192MB, so
+                // landing on the proxies page no longer evicts live
+                // glyph/card pages, while leaving a heavy page still
+                // returns its heap high-water mark promptly.
+                if old_page != data.page || nodes < old_nodes {
+                    front.reclaim.start(
+                        slint::TimerMode::SingleShot,
+                        Duration::from_millis(350),
+                        clash_desktop_shell::platform::memory::release_unused_heap,
+                    );
+                }
                 appearance(&data, &front.window, front.theme_root.as_deref());
                 // A full-window dirty region every second forces the
                 // software renderer to repaint the seasonal artwork,
