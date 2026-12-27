@@ -1,5 +1,4 @@
 import { Motion, Entrance, ProgressTrack, BusySpinner } from "motion.slint";
-import { UiData } from "../state.slint";
 import { Theme } from "../theme/palette.slint";
 import { PostalAirmail, PostalPerforation, PostalPostmark } from "../theme/postal.slint";
 import { ControlAccess } from "control-access.slint";
@@ -123,7 +122,7 @@ export component Panel {
     property <length> shadow-inset: root.border-width + 1px;
     // Software rendering pays for blur area on every repaint; cap it there.
     // Hardware acceleration keeps the designed shadow.
-    property <length> effective-blur: UiData.hardware-acceleration ? root.shadow-blur : min(root.shadow-blur, 6px);
+    property <length> effective-blur: Motion.hardware-acceleration ? root.shadow-blur : min(root.shadow-blur, 6px);
     // The Gaussian is cut off at 3σ, with σ half the blur; the margin covers rounding.
     // The spread deepens the ring's hole by twice the inset.
     property <length> shadow-ring: min(min(self.width, self.height) / 2 - root.shadow-inset,

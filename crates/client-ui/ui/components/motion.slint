@@ -3,6 +3,7 @@ export global Motion {
     in-out property <bool> initialized;
     in-out property <bool> enabled: true;
     in-out property <bool> reduced-motion;
+    in-out property <bool> hardware-acceleration;
     out property <bool> active: initialized && enabled;
     out property <bool> layout-active: active && !reduced-motion;
     out property <duration> fast: 100ms;

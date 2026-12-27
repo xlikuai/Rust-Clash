@@ -460,6 +460,7 @@ pub fn run() -> anyhow::Result<()> {
         }
     });
     crate::motion::refresh(&window);
+    window.global::<Motion>().set_hardware_acceleration(hardware_acceleration);
     window.set_app_title(clash_client_core::WINDOW_TITLE.into());
     let mut models = ViewModels::default();
     models.attach(&window.global::<UiData>());
