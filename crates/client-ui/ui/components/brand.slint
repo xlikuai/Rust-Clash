@@ -13,16 +13,12 @@ export component Wordmark inherits Rectangle {
     horizontal-stretch: 0;
     accessible-role: image;
     accessible-label: "Rust Clash";
-    if !Theme.seasonal: Text {
+    Text {
         width: parent.width; height: parent.height;
         text: "Rust Clash";
         font-size: 19px; font-weight: 700;
         color: Theme.accent;
         vertical-alignment: center;
-    }
-    if Theme.seasonal: Image {
-        width: parent.width; height: parent.height; image-fit: contain;
-        source: Theme.pack-wordmark;
     }
 }
 

@@ -335,6 +335,19 @@ impl App {
             self.mihomo_schedule.checked(std::time::Instant::now());
         }
         self.cores.operation = Some(operation.clone());
+        // Core switches stop and restart the core (and may sync the TUN
+        // copy); mark the app working and say so up front instead of
+        // leaving a frozen-looking page until the operation returns.
+        self.working = true;
+        self.show_notice(
+            match self.presentation_language {
+                Language::SimplifiedChinese => {
+                    "正在切换 Mihomo 内核，停止与重启可能需要一段时间…".into()
+                }
+                _ => "Switching Mihomo core; stopping and restarting may take a while…".into(),
+            },
+            false,
+        );
         Task::perform(
             async move {
                 let result = match operation {
@@ -364,6 +377,7 @@ impl App {
         result: Result<(Option<UpdateOutcome>, MihomoStatus), String>,
     ) -> Task<Message> {
         let operation = self.cores.operation.take();
+        self.working = false;
         if self.exiting {
             return Task::none();
         }

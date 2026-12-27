@@ -1051,7 +1051,11 @@ impl Engine {
         self.protection_guard = None;
         #[cfg(target_os = "macos")]
         self.mac_protection_dns(false).await?;
+        // On Windows the privileged lease ends by stopping the core, which
+        // tears the adapter down itself; patching TUN off first only adds
+        // a long controller wait before the same teardown.
         if self.running()
+            && !self.windows_tun
             && let Ok(config) = self.api.get::<Value>("configs").await
             && config["tun"]["enable"].as_bool() == Some(true)
         {
@@ -3228,19 +3232,26 @@ impl Engine {
         // deadline, and if it still times out, check whether the core
         // applied it anyway before declaring failure and rolling the whole
         // core switch back.
-        let patched = self
-            .api
-            .patch_with_timeout(
-                json!({"tun":{"enable":enabled}}),
-                Duration::from_secs(30),
-            )
-            .await;
-        let config: Value = match patched {
-            Ok(()) => self.api.get("configs").await?,
-            Err(error) => {
-                let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-                let mut applied = None;
-                while tokio::time::Instant::now() < deadline {
+        // Poll for the applied state while the patch is in flight: the
+        // controller response can lag well behind the adapter actually
+        // coming up or going down, and waiting for it alone made core
+        // switches look frozen.
+        let patch = self.api.patch_with_timeout(
+            json!({"tun":{"enable":enabled}}),
+            Duration::from_secs(30),
+        );
+        tokio::pin!(patch);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(50);
+        let mut patch_error = None;
+        let config: Value = loop {
+            tokio::select! {
+                result = &mut patch, if patch_error.is_none() => {
+                    match result {
+                        Ok(()) => break self.api.get("configs").await?,
+                        Err(error) => patch_error = Some(error),
+                    }
+                }
+                _ = tokio::time::sleep(Duration::from_millis(500)) => {
                     if let Ok(Ok(config)) = tokio::time::timeout(
                         Duration::from_secs(3),
                         self.api.get::<Value>("configs"),
@@ -3248,23 +3259,20 @@ impl Engine {
                     .await
                         && config["tun"]["enable"].as_bool() == Some(enabled)
                     {
-                        applied = Some(config);
-                        break;
+                        if patch_error.is_some() {
+                            append(
+                                &self.logs,
+                                "[客户端] TUN 切换请求超时，但内核已生效，继续使用新内核",
+                            );
+                        }
+                        break config;
                     }
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                }
-                match applied {
-                    Some(config) => {
-                        append(
-                            &self.logs,
-                            "[客户端] TUN 切换请求超时，但内核已生效，继续使用新内核",
-                        );
-                        config
-                    }
-                    None => {
-                        return Err(error.context(
-                            "TUN 切换失败；请确认内核拥有创建虚拟网卡及修改路由的权限",
-                        ));
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(patch_error
+                            .unwrap_or_else(|| anyhow::anyhow!("TUN 切换请求超时"))
+                            .context(
+                                "TUN 切换失败；请确认内核拥有创建虚拟网卡及修改路由的权限",
+                            ));
                     }
                 }
             }

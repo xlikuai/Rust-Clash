@@ -1209,8 +1209,9 @@ impl App {
                 | Action::DeleteProfile(_)
                 | Action::Mode(_)
                 | Action::ProxyMode(_)
-                | Action::Select(_, _)
         ) {
+            // Selecting a node is deliberately absent: it must keep the
+            // measured delays the user is picking from.
             self.reset_network_results();
         }
         if matches!(
@@ -1218,6 +1219,18 @@ impl App {
             Action::Start | Action::ProxyMode(_) | Action::ClaudeProtection(_) | Action::Ipv6(_)
         ) {
             self.network_watch.transition(true);
+        }
+        if matches!(action, Action::ProxyMode(_)) {
+            self.show_notice(
+                match self.presentation_language {
+                    Language::SimplifiedChinese => {
+                        "正在切换代理模式，TUN 清理与内核重启可能需要一段时间…".into()
+                    }
+                    _ => "Switching proxy mode; TUN cleanup and core restart may take a while…"
+                        .into(),
+                },
+                false,
+            );
         }
         self.busy = true;
         self.working = !matches!(action, Action::Refresh);

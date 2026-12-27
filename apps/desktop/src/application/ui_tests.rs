@@ -5535,6 +5535,13 @@ fn selecting_a_node_keeps_measured_delays() {
     let _ = app.update(Message::Finished(Box::new(reply)));
     assert_eq!(app.node_delays.get("node-a"), Some(&42));
 
+    // Dispatching the selection itself must not reset measured delays
+    // either; the reply-path guard alone left this path clearing them.
+    let mut app = fixture(Page::Proxies);
+    app.node_delays.insert("node-a".into(), 42);
+    let _ = app.dispatch(Action::Select("group".into(), "node-a".into()));
+    assert_eq!(app.node_delays.get("node-a"), Some(&42));
+
     // A genuine external change still discards stale measurements.
     let mut reply = synchronized_reply(&app);
     reply.scope = Scope::Other;
