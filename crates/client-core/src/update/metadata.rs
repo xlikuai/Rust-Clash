@@ -4,10 +4,10 @@ use reqwest::{Client, Response, StatusCode, Url, header};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub const RELEASES: &str = "https://github.com/Fu021/Clash-of-Rust/releases";
+pub const RELEASES: &str = "https://github.com/xlikuai/Rust-Clash/releases";
 pub const API: Endpoints<'static> = Endpoints {
-    latest: "https://api.github.com/repos/Fu021/Clash-of-Rust/releases/latest",
-    first_page: "https://api.github.com/repos/Fu021/Clash-of-Rust/releases?per_page=10",
+    latest: "https://api.github.com/repos/xlikuai/Rust-Clash/releases/latest",
+    first_page: "https://api.github.com/repos/xlikuai/Rust-Clash/releases?per_page=10",
 };
 pub const RESPONSE_LIMIT: usize = 2 * 1024 * 1024;
 pub const PACKAGE_LIMIT: u64 = 512 * 1024 * 1024;

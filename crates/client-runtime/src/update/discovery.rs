@@ -5,7 +5,7 @@ use crate::network::routes;
 use crate::network::{Route, available_routes, request_error};
 use clash_client_core::update::metadata::{self, API, Endpoints, REQUEST_TIMEOUT};
 
-const LATEST_URL: &str = "https://github.com/Fu021/Clash-of-Rust/releases/latest";
+const LATEST_URL: &str = "https://github.com/xlikuai/Rust-Clash/releases/latest";
 
 pub(super) async fn check(
     port: Option<crate::network::DownloadPorts>,
@@ -575,7 +575,7 @@ mod tests {
     fn latest_accepts_only_our_stable_release_tag_redirects() {
         for location in [
             format!("{RELEASES_URL}/tag/v0.4.9"),
-            "/Fu021/Clash-of-Rust/releases/tag/v0.4.9".into(),
+            "/xlikuai/Rust-Clash/releases/tag/v0.4.9".into(),
         ] {
             let available = latest_release(&location, "0.4.7").unwrap().unwrap();
             assert_eq!(available.version, "0.4.9");
