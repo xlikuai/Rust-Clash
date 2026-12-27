@@ -528,6 +528,10 @@ pub fn run() -> anyhow::Result<()> {
     let mut modifiers = winit::keyboard::ModifiersState::empty();
     let mut first_draw = true;
     let geometry_timer = Timer::default();
+    // Reclaim timers must be cancellable: an unconditional single-shot
+    // fired even after the user came back, trimming live pages mid-use
+    // and spiking CPU on the next repaint.
+    let idle_reclaim = Timer::default();
     let mut repaint_state = repaint::RepaintState::default();
     window
         .window()
@@ -595,24 +599,32 @@ pub fn run() -> anyhow::Result<()> {
                     send(&native, UiEvent::Rescaled);
                 }
                 WindowEvent::Focused(true) => {
+                    idle_reclaim.stop();
                     sync_scale(&window, None);
                     crate::motion::refresh(&window);
                     repaint::invalidate(native_window);
                     send(&native, UiEvent::Focused);
                 }
-                WindowEvent::Occluded(false) => repaint::invalidate(native_window),
+                WindowEvent::Occluded(false) => {
+                    idle_reclaim.stop();
+                    repaint::invalidate(native_window)
+                }
                 WindowEvent::Occluded(true) => {
-                    Timer::single_shot(Duration::from_secs(2), || {
-                        clash_desktop_shell::platform::memory::release_unused_heap();
-                    });
+                    idle_reclaim.start(
+                        slint::TimerMode::SingleShot,
+                        Duration::from_secs(10),
+                        clash_desktop_shell::platform::memory::release_unused_heap,
+                    );
                 }
                 WindowEvent::Focused(false) => {
                     let document = window.global::<YamlDocument>();
                     document.set_pointer_held(false);
                     document.set_selecting(false);
-                    Timer::single_shot(Duration::from_secs(5), || {
-                        clash_desktop_shell::platform::memory::release_unused_heap();
-                    });
+                    idle_reclaim.start(
+                        slint::TimerMode::SingleShot,
+                        Duration::from_secs(15),
+                        clash_desktop_shell::platform::memory::release_unused_heap,
+                    );
                 }
                 WindowEvent::MouseInput {
                     state,
@@ -867,7 +879,7 @@ fn packet(bytes: &[u8]) {
                 if old_page != data.page || nodes < old_nodes {
                     front.reclaim.start(
                         slint::TimerMode::SingleShot,
-                        Duration::from_millis(350),
+                        Duration::from_secs(3),
                         clash_desktop_shell::platform::memory::release_unused_heap,
                     );
                 }

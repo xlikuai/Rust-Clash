@@ -41,7 +41,22 @@ pub unsafe fn initialize_owner_allocator() {
 }
 
 /// Best-effort reclamation of free pages; live allocations and subsequent allocations remain valid.
+///
+/// Throttled: callers fire on page changes, focus loss and occlusion, and
+/// trimming the working set evicts live renderer pages too. Repeating it
+/// every few seconds makes the next repaint fault everything back in,
+/// which shows up as a CPU spike. Once per interval is plenty.
 pub fn release_unused_heap() {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST.lock().unwrap_or_else(|error| error.into_inner());
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(20)) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: glibc's thread-safe trim only releases completely free pages.
     unsafe {
@@ -94,12 +109,52 @@ pub fn release_unused_heap() {
                     minimum: usize,
                     maximum: usize,
                 ) -> i32;
+                fn K32GetProcessMemoryInfo(
+                    process: *mut std::ffi::c_void,
+                    counters: *mut ProcessMemoryCounters,
+                    size: u32,
+                ) -> i32;
             }
-            SetProcessWorkingSetSize(
+            #[repr(C)]
+            struct ProcessMemoryCounters {
+                cb: u32,
+                page_fault_count: u32,
+                peak_working_set_size: usize,
+                working_set_size: usize,
+                quota_peak_paged_pool_usage: usize,
+                quota_paged_pool_usage: usize,
+                quota_peak_non_paged_pool_usage: usize,
+                quota_non_paged_pool_usage: usize,
+                pagefile_usage: usize,
+                peak_pagefile_usage: usize,
+            }
+            // Only trim when the working set is actually bloated. At a
+            // healthy size the trim mostly evicts live pages that the next
+            // repaint faults straight back in, costing CPU for nothing.
+            let mut counters = ProcessMemoryCounters {
+                cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
+                page_fault_count: 0,
+                peak_working_set_size: 0,
+                working_set_size: 0,
+                quota_peak_paged_pool_usage: 0,
+                quota_paged_pool_usage: 0,
+                quota_peak_non_paged_pool_usage: 0,
+                quota_non_paged_pool_usage: 0,
+                pagefile_usage: 0,
+                peak_pagefile_usage: 0,
+            };
+            let measured = K32GetProcessMemoryInfo(
                 GetCurrentProcess().cast(),
-                usize::MAX,
-                usize::MAX,
-            );
+                &mut counters,
+                counters.cb,
+            ) != 0;
+            if !measured || counters.working_set_size > 48 * 1024 * 1024 {
+                SetProcessWorkingSetSize(
+                    GetCurrentProcess().cast(),
+                    usize::MAX,
+                    usize::MAX,
+                );
+            }
         }
     }
 }
