@@ -22,6 +22,20 @@
 
 Clash of Rust 是基于 **Rust + Slint + mihomo** 的原生代理客户端，支持 Windows、macOS、Linux 和 Android。
 
+## Rust Clash（本 fork）
+
+本仓库是 Clash of Rust 的个人 fork，分支 `margaret` 交付 Windows x64 便携版
+（GitHub Actions 云端构建，解压即用，数据在软件目录内）。相对上游的改动包括：
+代理组 YAML 顺序与默认收拢、已关闭连接（3 分钟/详情）、连接进程显示、
+本地订阅更新与 provider 缓存失效、规则类型中文说明、TUN 快照即删与目录改名、
+测速保留、内核切换提速、改名 Rust Clash 与 RC 图标等。
+
+- 使用者：[使用手册](docs/rust-clash-user-manual.md)（下载、start.bat、TUN、订阅更新、常见问题）
+- 开发者/AI：[开发技术文档](docs/rust-clash-development.md)（结构、构建 workflow、patch 清单、已知限制、rebase 策略、验收清单）
+
+便携版下载：Actions 中最新成功的 **Build Windows portable** 构建的
+`Rust-Clash-portable` artifact。下文为上游原 README。
+
 - **关窗即释放界面内存**：关闭窗口后界面进程随即退出，只留后台和托盘，客户端约占 20 MiB（[测量条件](#内存占用)）。
 - **三种操作方式，一个后台**：桌面界面、终端界面和 `cor` 命令行共用后台与设置，服务器上可通过 SSH 使用。
 - **Android 按应用选线路**：Android 10+ 可为单个应用指定直连、策略组或节点。
