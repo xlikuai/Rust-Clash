@@ -20,11 +20,15 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
-      - name: Disable CRLF conversion (build_inputs hash check)
-        run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Renormalize line endings to LF (build_inputs hash check)
+        shell: pwsh
+        run: |
+          git config core.autocrlf false
+          git rm --cached -r . -q
+          git reset --hard -q
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.15'
