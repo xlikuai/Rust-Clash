@@ -5526,6 +5526,23 @@ fn synchronized_reply(app: &App) -> Reply {
 }
 
 #[test]
+fn selecting_a_node_keeps_measured_delays() {
+    let mut app = fixture(Page::Proxies);
+    app.node_delays.insert("node-a".into(), 42);
+    let mut reply = synchronized_reply(&app);
+    reply.scope = Scope::Other;
+    reply.selected_node = Some("node-a".into());
+    let _ = app.update(Message::Finished(Box::new(reply)));
+    assert_eq!(app.node_delays.get("node-a"), Some(&42));
+
+    // A genuine external change still discards stale measurements.
+    let mut reply = synchronized_reply(&app);
+    reply.scope = Scope::Other;
+    let _ = app.update(Message::Finished(Box::new(reply)));
+    assert!(app.node_delays.is_empty());
+}
+
+#[test]
 fn english_desktop_validation_and_errors_follow_language() {
     let mut app = fixture(Page::Settings);
     app.presentation_language = Language::English;

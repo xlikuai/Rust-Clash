@@ -3028,11 +3028,16 @@ impl App {
                 let external_change = self.view_revision != reply.view_revision;
                 self.view_revision = reply.view_revision;
                 self.backend_remote = reply.remote;
-                if external_change {
+                // Selecting a node bumps the view revision like an external
+                // change, but it must not discard measured delays or cancel
+                // a running group test: the user picks the fastest node
+                // from those very results.
+                let node_selected = reply.selected_node.is_some();
+                if external_change && !node_selected {
                     self.node_delays.clear();
                     self.proxy_order.get_mut().clear();
                 }
-                if protection_changed || external_change {
+                if protection_changed || (external_change && !node_selected) {
                     self.cancel_delay_checks();
                 }
                 if reply.profile_edit
