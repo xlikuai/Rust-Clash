@@ -220,6 +220,9 @@ pub use clash_client_core::runtime::snapshot::{Scope, Snapshot};
 // A short lifetime also bounds staleness after edits outside the application.
 struct HeaderRoot {
     name: String,
+    /// Proxy groups in runtime-configuration definition order, read from the
+    /// same configuration text as `name` so both share one invalidation.
+    group_order: Vec<String>,
     manual_path: Option<(Instant, Vec<String>)>,
 }
 
@@ -1674,11 +1677,26 @@ impl Engine {
         }
         let raw = read_runtime_config(&self.store.runtime().join("config.yaml"))?;
         let root = crate::active_route::root(&raw)?;
+        let group_order = crate::active_route::group_order(&raw).unwrap_or_default();
         *self.node_root.lock().expect("header route lock") = Some(HeaderRoot {
             name: root.clone(),
+            group_order,
             manual_path: None,
         });
         Ok(root)
+    }
+
+    /// Proxy groups in definition order; empty when the runtime
+    /// configuration cannot be read, which leaves display order unchanged.
+    fn group_order(&self) -> Vec<String> {
+        if self.node_root.lock().expect("header route lock").is_none() {
+            let _ = self.default_route();
+        }
+        self.node_root
+            .lock()
+            .expect("header route lock")
+            .as_ref()
+            .map_or_else(Vec::new, |root| root.group_order.clone())
     }
 
     /// Retain only one selectable decision group for the native menu. Fetching
@@ -3507,6 +3525,7 @@ impl Engine {
             snapshot.route_group = route.as_deref().and_then(|route| {
                 crate::active_route::group("rule", route, &snapshot.proxies).map(str::to_owned)
             });
+            snapshot.group_order = self.group_order();
         }
         if scope == Scope::Rules {
             snapshot.rules = self.api.get("rules").await?;

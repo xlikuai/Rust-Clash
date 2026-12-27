@@ -4166,8 +4166,13 @@ fn mobile_subscriptions_reflow_and_keep_local_profile_actions() {
     assert!(events.borrow().is_empty());
     assert_eq!(profiles.get_detail(), 0);
     click("profile-detail:imported");
+    // A local profile can update: it re-reads its source file.
     click("profile-update:imported");
-    assert!(events.borrow().is_empty());
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[(MobileIntent::UpdateProfile, "imported".into(), "".into())]
+    );
+    events.borrow_mut().clear();
     click("profile-edit:imported");
     assert_eq!(profiles.get_detail(), 3);
     assert_eq!(profiles.get_selected_id(), "imported");

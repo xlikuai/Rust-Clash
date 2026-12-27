@@ -23,9 +23,14 @@ pub struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_route: Option<Vec<String>>,
     pub active_group: Option<String>,
-    /// The group rule mode starts from, so other modes can rank it.
+    /// The group rule mode starts from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_group: Option<String>,
+    /// Proxy group names in runtime-configuration definition order, so the
+    /// proxy page can list groups as the subscription defines them instead
+    /// of in the controller map's alphabetical order. Empty when unknown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_order: Vec<String>,
     pub tun: bool,
     pub system_proxy: bool,
     pub proxies: Proxies,
@@ -63,6 +68,7 @@ impl Snapshot {
         }
         if scope != Scope::Proxies {
             self.proxies = Proxies::default();
+            self.group_order = Vec::new();
         }
         if scope != Scope::Rules {
             self.rules = Rules::default();
@@ -131,10 +137,12 @@ mod tests {
             .proxies
             .proxies
             .insert("group".into(), Default::default());
+        snapshot.group_order = vec!["group".into()];
         snapshot.logs.push(Arc::from("log"));
         snapshot.retain_scope(Scope::Rules);
         assert_eq!(snapshot.connections.connections.capacity(), 0);
         assert!(snapshot.proxies.proxies.is_empty());
+        assert_eq!(snapshot.group_order.capacity(), 0);
         assert_eq!(snapshot.logs.capacity(), 0);
         assert!(snapshot.rules.rules.capacity() >= 10_000);
         snapshot.retain_scope(Scope::Other);

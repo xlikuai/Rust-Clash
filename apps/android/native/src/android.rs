@@ -4647,13 +4647,14 @@ fn project(state: &mut State, appearance: config::appearance::Appearance) -> Pro
                 )
         })
         .collect::<Vec<_>>();
+    // The mobile session does not carry the configuration definition order
+    // yet, so groups keep their existing order apart from GLOBAL sinking
+    // outside global mode.
     core::active_route::arrange_groups(
         &mut matching_groups,
         |(name, _)| name.as_str(),
         &s.settings.run_mode,
-        s.active_group(),
-        s.rule_group(),
-        &s.proxies,
+        &[],
     );
     let active_chain = core::active_route::active_chain_groups(s.active_group(), &s.proxies);
     let matching_groups = list_presentation::page(

@@ -97,33 +97,44 @@ pub fn clear_collapsed_for_selected_group(
     }
     cleared
 }
-/// Orders proxy groups for display. The active group and the groups on its
-/// current chain come first in chain order. The entry group that the current
-/// mode ignores goes last: GLOBAL outside global mode, and the rule-mode group
-/// in global mode unless GLOBAL currently routes through it. Other groups keep
-/// their existing order.
+/// Proxy group names in the order the runtime configuration defines them
+/// under `proxy-groups`. The controller API returns groups keyed by name, so
+/// this list is the only record of the definition order. Duplicate names keep
+/// their first position; entries without a name are skipped.
+pub fn group_order(raw: &str) -> Result<Vec<String>> {
+    let map: yaml_serde::Mapping = yaml_serde::from_str(raw)?;
+    let mut order = Vec::new();
+    if let Some(Value::Sequence(groups)) = map.get(Value::from("proxy-groups")) {
+        for group in groups {
+            if let Some(name) = group.get("name").and_then(Value::as_str)
+                && !order.iter().any(|seen| seen.as_str() == name)
+            {
+                order.push(name.to_owned());
+            }
+        }
+    }
+    Ok(order)
+}
+/// Orders proxy groups for display in configuration definition order, so the
+/// list never reshuffles when the selected node or active chain changes.
+/// Groups missing from `order` (for example provider-defined groups, or every
+/// group when the order is unknown) keep their existing order after the
+/// listed ones. GLOBAL is the entry group of global mode, so it leads there
+/// and sinks last in every other mode.
 pub fn arrange_groups<T>(
     groups: &mut [T],
     name: impl Fn(&T) -> &str,
     mode: &str,
-    active: Option<&str>,
-    rule_group: Option<&str>,
-    proxies: &Proxies,
+    order: &[String],
 ) {
-    let chain = active.map_or_else(Vec::new, |active| {
-        snapshot_path(active, proxies).unwrap_or_else(|| vec![active])
-    });
-    let idle = if mode == "global" {
-        rule_group
-    } else {
-        Some("GLOBAL")
-    };
     groups.sort_by_key(|item| {
         let name = name(item);
-        match chain.iter().position(|step| *step == name) {
-            Some(index) => (0, index),
-            None if Some(name) == idle => (2, 0),
-            None => (1, 0),
+        if name == "GLOBAL" {
+            return if mode == "global" { (0, 0) } else { (3, 0) };
+        }
+        match order.iter().position(|listed| listed.as_str() == name) {
+            Some(index) => (1, index),
+            None => (2, 0),
         }
     });
 }
@@ -163,51 +174,52 @@ fn snapshot_path<'a>(root: &'a str, proxies: &'a Proxies) -> Option<Vec<&'a str>
 mod tests {
     use super::*;
     #[test]
-    fn groups_follow_the_active_chain_and_sink_the_idle_entry_group() {
-        let proxies: Proxies = serde_json::from_value(serde_json::json!({"proxies": {
-            "Auto": {"type":"URLTest", "now":"jp", "all":["jp"]},
-            "GLOBAL": {"type":"Selector", "now":"Proxy", "all":["Proxy", "Streaming"]},
-            "Proxy": {"type":"Selector", "now":"Auto", "all":["Auto", "jp"]},
-            "Streaming": {"type":"Selector", "now":"jp", "all":["jp"]},
-            "jp": {"type":"Trojan"}
-        }}))
-        .unwrap();
-        let order = |mode, active, global_now: &str| {
-            let mut proxies = proxies.clone();
-            proxies.proxies.get_mut("GLOBAL").unwrap().now = global_now.into();
-            let mut groups = ["Auto", "GLOBAL", "Proxy", "Streaming"];
-            arrange_groups(
-                &mut groups,
-                |name| name,
-                mode,
-                active,
-                Some("Proxy"),
-                &proxies,
-            );
+    fn groups_follow_the_configuration_order_and_sink_global_outside_global_mode() {
+        // Definition order deliberately differs from alphabetical order, as
+        // with Chinese group names sorted by code point in the API map.
+        let defined: Vec<String> = ["Streaming", "Proxy", "Auto"]
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        let arrange = |mode: &str, order: &[String]| {
+            // Input arrives in the controller map's alphabetical order.
+            let mut groups = ["Auto", "Extra", "GLOBAL", "Proxy", "Streaming"];
+            arrange_groups(&mut groups, |name| name, mode, order);
             groups
         };
+        // Listed groups follow the definition order; unlisted groups keep
+        // their existing order after them; GLOBAL sinks outside global mode.
         assert_eq!(
-            order("rule", Some("Proxy"), "Proxy"),
-            ["Proxy", "Auto", "Streaming", "GLOBAL"]
+            arrange("rule", &defined),
+            ["Streaming", "Proxy", "Auto", "Extra", "GLOBAL"]
         );
         assert_eq!(
-            order("direct", None, "Proxy"),
-            ["Auto", "Proxy", "Streaming", "GLOBAL"]
+            arrange("direct", &defined),
+            ["Streaming", "Proxy", "Auto", "Extra", "GLOBAL"]
         );
-        // GLOBAL routes through the rule group, so it stays near the top.
+        // GLOBAL leads in global mode; the rest stays in definition order
+        // regardless of which group GLOBAL currently routes through.
         assert_eq!(
-            order("global", Some("GLOBAL"), "Proxy"),
-            ["GLOBAL", "Proxy", "Auto", "Streaming"]
+            arrange("global", &defined),
+            ["GLOBAL", "Streaming", "Proxy", "Auto", "Extra"]
+        );
+        // Without a known definition order the existing order is preserved,
+        // apart from GLOBAL sinking outside global mode.
+        assert_eq!(
+            arrange("rule", &[]),
+            ["Auto", "Extra", "Proxy", "Streaming", "GLOBAL"]
         );
         assert_eq!(
-            order("global", Some("GLOBAL"), "Streaming"),
-            ["GLOBAL", "Streaming", "Auto", "Proxy"]
+            arrange("global", &[]),
+            ["GLOBAL", "Auto", "Extra", "Proxy", "Streaming"]
         );
-        // An unresolved chain still keeps the active group first.
-        assert_eq!(
-            order("rule", Some("Missing"), "Proxy"),
-            ["Auto", "Proxy", "Streaming", "GLOBAL"]
-        );
+    }
+    #[test]
+    fn group_order_reads_proxy_group_names_in_definition_order() {
+        let raw = "proxy-groups:\n  - {name: Streaming, type: select}\n  - name: Proxy\n    type: select\n  - {name: Streaming, type: select}\n  - {type: select}\n  - plain\nproxies: []\n";
+        assert_eq!(group_order(raw).unwrap(), ["Streaming", "Proxy"]);
+        assert!(group_order("proxies: []").unwrap().is_empty());
+        assert!(group_order("proxy-groups: not-a-list").unwrap().is_empty());
     }
     #[test]
     fn active_chain_groups_returns_nested_groups_in_chain_order_without_leaves() {

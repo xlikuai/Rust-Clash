@@ -1334,7 +1334,7 @@ fn page_shortcuts_prefill_scope_without_editable_target_fields() {
 }
 
 #[test]
-fn protected_tui_hides_locked_page_actions_and_arranges_active_proxy_groups() {
+fn protected_tui_hides_locked_page_actions_and_arranges_proxy_groups() {
     use clash_client_core::{
         api::Proxies,
         model::ProxyMode,

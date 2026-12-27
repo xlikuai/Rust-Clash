@@ -440,9 +440,7 @@ impl State {
                             &mut groups,
                             |name| *name,
                             &poll.snapshot.mode,
-                            poll.snapshot.active_group.as_deref(),
-                            poll.snapshot.route_group.as_deref(),
-                            &poll.snapshot.proxies,
+                            &poll.snapshot.group_order,
                         );
                         groups
                     }
