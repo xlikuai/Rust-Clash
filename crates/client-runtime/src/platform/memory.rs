@@ -52,7 +52,7 @@ pub fn release_unused_heap() {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     {
         let mut last = LAST.lock().unwrap_or_else(|error| error.into_inner());
-        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(20)) {
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
             return;
         }
         *last = Some(Instant::now());
@@ -128,9 +128,12 @@ pub fn release_unused_heap() {
                 pagefile_usage: usize,
                 peak_pagefile_usage: usize,
             }
-            // Only trim when the working set is actually bloated. At a
-            // healthy size the trim mostly evicts live pages that the next
-            // repaint faults straight back in, costing CPU for nothing.
+            // Only trim when the working set is actually bloated. The
+            // proxies page legitimately sits near 100MB with glyph and
+            // node-card pages; trimming there evicted live pages that the
+            // next repaint faulted back in, making steady CPU worse than
+            // upstream (which never trims and sits at several hundred MB).
+            // 160MB keeps the bloat protection without the fault cycle.
             let mut counters = ProcessMemoryCounters {
                 cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
                 page_fault_count: 0,
@@ -148,7 +151,7 @@ pub fn release_unused_heap() {
                 &mut counters,
                 counters.cb,
             ) != 0;
-            if !measured || counters.working_set_size > 48 * 1024 * 1024 {
+            if !measured || counters.working_set_size > 160 * 1024 * 1024 {
                 SetProcessWorkingSetSize(
                     GetCurrentProcess().cast(),
                     usize::MAX,

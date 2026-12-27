@@ -879,13 +879,12 @@ fn packet(bytes: &[u8]) {
                     .iter()
                     .map(|group| group.nodes.row_count())
                     .sum();
-                if old_page != data.page || nodes < old_nodes {
-                    front.reclaim.start(
-                        slint::TimerMode::SingleShot,
-                        Duration::from_secs(3),
-                        clash_desktop_shell::platform::memory::release_unused_heap,
-                    );
-                }
+                // No reclaim on page switch: trimming right after landing
+                // on a heavy page (proxies) evicted its live glyph/card
+                // pages and the next repaint faulted them back, a recurring
+                // CPU spike upstream does not have. Occlusion/unfocus
+                // reclaim still covers the idle case.
+                let _ = (old_page, nodes, old_nodes);
                 appearance(&data, &front.window, front.theme_root.as_deref());
                 // A full-window dirty region every second forces the
                 // software renderer to repaint the seasonal artwork,
