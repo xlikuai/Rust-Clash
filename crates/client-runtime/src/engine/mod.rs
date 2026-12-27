@@ -2242,14 +2242,18 @@ impl Engine {
                 // fetched keeps its cache instead of failing the update,
                 // but the failure is logged per provider above.
                 let provider_failures = self.refresh_providers(next).await;
-                if provider_failures > 0 {
-                    return Err((
-                        ApplyStage::HealthCheck,
-                        anyhow::anyhow!(
-                            "{provider_failures} 个 proxy provider 刷新失败，组内节点仍是旧缓存，详见日志"
-                        ),
-                    ));
-                }
+                let provider_check: std::result::Result<(), (ApplyStage, anyhow::Error)> =
+                    if provider_failures > 0 {
+                        Err((
+                            ApplyStage::HealthCheck,
+                            anyhow::anyhow!(
+                                "{provider_failures} 个 proxy provider 刷新失败，组内节点仍是旧缓存，详见日志"
+                            ),
+                        ))
+                    } else {
+                        Ok(())
+                    };
+                provider_check?;
                 let started = Instant::now();
                 self.verify_groups_applied(next)
                     .await
