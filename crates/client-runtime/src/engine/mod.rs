@@ -1600,6 +1600,7 @@ impl Engine {
                 || settings.fake_ip != self.settings.fake_ip
                 || settings.fake_ip_exclusions != self.settings.fake_ip_exclusions
                 || settings.fake_ip_disabled_defaults != self.settings.fake_ip_disabled_defaults
+                || settings.connection_process != self.settings.connection_process
                 || settings.ipv6 != self.settings.ipv6
                 || settings.udp != self.settings.udp
                 || settings.lan_sharing != self.settings.lan_sharing

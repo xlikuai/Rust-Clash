@@ -380,6 +380,7 @@ pub fn matches_query(connection: &Connection, lower_query: &str) -> bool {
             connection.metadata.host.as_ref(),
             connection.metadata.sniff_host.as_str(),
             connection.metadata.destination_ip.as_ref(),
+            connection.metadata.process.as_str(),
             connection.rule.as_str(),
             connection.rule_payload.as_str(),
         ]
@@ -575,7 +576,7 @@ mod tests {
     #[test]
     fn original_and_sniffed_domains_stay_distinct_and_both_participate_in_search() {
         let mut connection: Connection = serde_json::from_value(serde_json::json!({
-            "id":"domains", "metadata":{"host":"original.test", "sniffHost":"SNIFFED.test", "destinationIP":"192.0.2.1"},
+            "id":"domains", "metadata":{"host":"original.test", "sniffHost":"SNIFFED.test", "destinationIP":"192.0.2.1", "process":"WeChat.exe"},
             "rule":"DomainSuffix", "rulePayload":"test", "chains":["日本出口"]
         })).unwrap();
         let details = detail_values(&connection, "");
@@ -587,6 +588,7 @@ mod tests {
             "192.0.2",
             "domainsuffix 日本",
             "original.test sniffed.test",
+            "wechat.exe",
             "sniffed.test 192.0.2 日本",
         ] {
             assert!(matches_query(&connection, query), "{query}");

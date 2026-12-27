@@ -34,7 +34,7 @@ export enum Intent {
     check-update, install-update, cancel-update, open-release, update-prereleases, open-guide,
     confirm, cancel-confirm, close-detail, copy, escape, focus-search, quit, rule-drop,
     overview-refresh, overview-privacy, group-pagination, profile-pagination,
-    import-theme, remove-theme, export-theme-prompt,
+    import-theme, remove-theme, export-theme-prompt, connection-process,
 }
 export struct Choice { id: string, label: string }
 
@@ -203,6 +203,7 @@ export global UiData {
     in-out property <bool> dark;
     in-out property <bool> autostart;
     in-out property <bool> tray-speed;
+    in-out property <bool> connection-process: true;
     in-out property <bool> update-prereleases;
     in-out property <bool> dns-override;
     in-out property <bool> fake-ip;

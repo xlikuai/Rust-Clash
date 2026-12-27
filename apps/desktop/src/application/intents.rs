@@ -336,6 +336,9 @@ impl App {
                 Message::Action(Action::Accent(color))
             }
             Intent::TraySpeed => Message::TraySpeed(boolean(a)),
+            Intent::ConnectionProcess => {
+                Message::Action(Action::ConnectionProcess(boolean(a)))
+            }
             Intent::Language => {
                 let Some(preference) = LanguagePreference::from_tag(a) else {
                     return Task::none();

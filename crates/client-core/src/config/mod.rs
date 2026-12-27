@@ -61,6 +61,7 @@ pub const READABLE_SETTINGS: &[&str] = &[
     "hardware_acceleration",
     "core_engine",
     "tray_speed",
+    "connection_process",
     "update_prereleases",
     "update_check_interval_minutes",
     "mihomo_update_interval_minutes",
@@ -108,6 +109,7 @@ pub const MUTABLE_SETTINGS: &[&str] = &[
     "hardware_acceleration",
     "core_engine",
     "tray_speed",
+    "connection_process",
     "update_prereleases",
     "update_check_interval_minutes",
     "mihomo_update_interval_minutes",
@@ -307,6 +309,9 @@ pub struct Settings {
     #[serde(skip_serializing_if = "CoreEngine::is_default")]
     pub core_engine: CoreEngine,
     pub tray_speed: bool,
+    /// Show the owning process on the connections page. Drives
+    /// `find-process-mode: always` in the runtime configuration.
+    pub connection_process: bool,
     pub update_prereleases: bool,
     pub update_check_interval_minutes: u32,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
@@ -379,6 +384,7 @@ impl Default for Settings {
             hardware_acceleration: false,
             core_engine: CoreEngine::Mihomo,
             tray_speed: false,
+            connection_process: true,
             update_prereleases: false,
             update_check_interval_minutes: 60,
             mihomo_update_interval_minutes: 0,
@@ -1020,8 +1026,16 @@ pub fn runtime_config_with_override(
     map.insert(Value::from("bind-address"), Value::from("127.0.0.1"));
     map.insert(Value::from("mode"), Value::from(settings.core_mode()));
     map.insert(Value::from("log-level"), Value::from("info"));
-    // Process discovery is not used by this client's connection view.
-    map.insert(Value::from("find-process-mode"), Value::from("off"));
+    // The connections page shows the owning process; `always` is required
+    // because `strict` only resolves processes for PROCESS-NAME rules.
+    map.insert(
+        Value::from("find-process-mode"),
+        Value::from(if settings.connection_process {
+            "always"
+        } else {
+            "off"
+        }),
+    );
     map.insert(Value::from("tcp-concurrent"), Value::from(true));
     map.insert(Value::from("unified-delay"), Value::from(true));
     map.insert(Value::from("keep-alive-interval"), Value::from(30));
@@ -1742,11 +1756,18 @@ mod tests {
     }
 
     #[test]
-    fn runtime_disables_process_lookup_even_when_subscription_enables_it() {
+    fn runtime_process_lookup_follows_the_connection_process_setting() {
         for mode in ["always", "strict", "off"] {
             let raw = format!("proxies: []\nfind-process-mode: {mode}\n");
             let config: Value =
                 yaml_serde::from_str(&runtime_config(&raw, &Settings::default()).unwrap()).unwrap();
+            assert_eq!(config["find-process-mode"].as_str(), Some("always"));
+            let disabled = Settings {
+                connection_process: false,
+                ..Settings::default()
+            };
+            let config: Value =
+                yaml_serde::from_str(&runtime_config(&raw, &disabled).unwrap()).unwrap();
             assert_eq!(config["find-process-mode"].as_str(), Some("off"));
             assert_eq!(
                 parse_profile(&raw).unwrap()[Value::from("find-process-mode")].as_str(),

@@ -322,6 +322,12 @@ impl App {
         let rate = |value: Option<u64>| {
             value.map_or_else(|| "—".into(), |value| format!("{}/s", bytes(value)))
         };
+        let process = connection.metadata.process.as_str();
+        let detail = if process.is_empty() {
+            detail
+        } else {
+            format!("{process} · {detail}")
+        };
         ConnectionItem {
             id: connection.id.as_ref().into(),
             host: format!(
@@ -649,6 +655,11 @@ impl App {
         text!(get_oxidepath_status, set_oxidepath_status, oxidepath_status);
         set!(get_autostart, set_autostart, self.autostart);
         set!(get_tray_speed, set_tray_speed, self.settings.tray_speed);
+        set!(
+            get_connection_process,
+            set_connection_process,
+            self.settings.connection_process
+        );
         text!(get_language, set_language, self.settings.language.tag());
         set!(
             get_update_prereleases,

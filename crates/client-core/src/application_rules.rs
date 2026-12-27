@@ -297,7 +297,11 @@ pub fn runtime(
         predicates.extend(original);
     }
     value["rules"] = Value::Sequence(predicates);
-    value["find-process-mode"] = "strict".into();
+    // PROCESS-NAME rules need at least `strict`; keep `always` when the
+    // connections page process display already requested it.
+    if value["find-process-mode"].as_str() != Some("always") {
+        value["find-process-mode"] = "strict".into();
+    }
     value["cor-application-rules"] =
         yaml_serde::to_value(serde_json::json!({"schema":1,"routes":routes}))?;
     Ok(yaml_serde::to_string(&value)?)

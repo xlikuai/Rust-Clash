@@ -16,6 +16,7 @@ pub(super) enum Action {
     DisableHardwareAccelerationFallback,
     CoreEngine(clash_client_core::config::CoreEngine),
     TraySpeed(bool),
+    ConnectionProcess(bool),
     SetLanguage(LanguagePreference),
     UpdatePrereleases(bool),
     DnsOverride(bool),
@@ -338,6 +339,14 @@ pub(super) async fn execute(
                 };
                 engine.save_settings(settings).await?;
                 Ok(messages::action_tray_display_saved(language).into())
+            }
+            Action::ConnectionProcess(connection_process) => {
+                let settings = Settings {
+                    connection_process,
+                    ..engine.settings.clone()
+                };
+                engine.save_settings(settings).await?;
+                Ok(String::new())
             }
             Action::SetLanguage(language) => {
                 if engine.settings.language != language {

@@ -6490,17 +6490,17 @@ fn entering_proxies_keeps_definition_order_and_expands_the_entire_active_chain_w
     assert_eq!(
         order,
         [
-            ("GLOBAL", true),
-            ("Proxy", true),
-            ("Canada", true),
-            ("Canada01", true),
+            ("GLOBAL", false),
+            ("Proxy", false),
+            ("Canada", false),
+            ("Canada01", false),
             ("AA Unused", false),
         ]
     );
 }
 
 #[test]
-fn switching_active_chain_collapses_only_auto_expanded_groups_and_reentering_proxies_resets() {
+fn groups_start_collapsed_and_manual_expansion_survives_selection_and_navigation() {
     let mut app = fixture(Page::Home);
     let _ = app.ui_intent(Intent::Navigate, "1", "");
     let mut reply = synchronized_reply(&app);
@@ -6539,12 +6539,13 @@ fn switching_active_chain_collapses_only_auto_expanded_groups_and_reentering_pro
             .map(|(group, _)| (group.id.to_string(), group.expanded))
             .collect()
     };
+    // Even the active chain starts collapsed.
     assert_eq!(
         state(&app),
         [
-            ("Proxy".into(), true),
-            ("Germany".into(), true),
-            ("Germany01".into(), true),
+            ("Proxy".into(), false),
+            ("Germany".into(), false),
+            ("Germany01".into(), false),
             ("Canada".into(), false),
             ("Canada01".into(), false),
             ("Streaming".into(), false),
@@ -6557,8 +6558,8 @@ fn switching_active_chain_collapses_only_auto_expanded_groups_and_reentering_pro
     assert_eq!(app.group_expansion.get("Streaming"), Some(&true));
     assert_eq!(app.group_expansion.get("Canada"), Some(&false));
 
-    // A background refresh switching the route to Canada respects Canada's manual collapse,
-    // closes auto-expanded Germany/Germany01, and keeps manually expanded Streaming open.
+    // A background refresh switching the route to Canada respects manual
+    // choices and expands nothing on its own.
     let mut canada_snapshot = app.snapshot.clone();
     canada_snapshot
         .proxies
@@ -6573,16 +6574,16 @@ fn switching_active_chain_collapses_only_auto_expanded_groups_and_reentering_pro
     assert_eq!(
         state(&app),
         [
-            ("Proxy".into(), true),
+            ("Proxy".into(), false),
             ("Germany".into(), false),
             ("Germany01".into(), false),
             ("Canada".into(), false),
-            ("Canada01".into(), true),
+            ("Canada01".into(), false),
             ("Streaming".into(), true),
         ]
     );
 
-    // Explicitly selecting Canada clears its manual collapse and resets its node page offset.
+    // Explicitly selecting Canada neither expands it nor resets offsets.
     app.group_offsets.insert("Canada".into(), PAGE_SIZE);
     app.group_offsets.insert("Proxy".into(), PAGE_SIZE);
     let mut selected = synchronized_reply(&app);
@@ -6590,25 +6591,25 @@ fn switching_active_chain_collapses_only_auto_expanded_groups_and_reentering_pro
     selected.selected_node = Some("Canada".into());
     selected.snapshot = Some(canada_snapshot.clone());
     let _ = app.update(Message::Finished(Box::new(selected)));
-    assert!(!app.group_offsets.contains_key("Canada"));
+    assert_eq!(app.group_offsets.get("Canada"), Some(&PAGE_SIZE));
     assert_eq!(app.group_offsets.get("Proxy"), Some(&PAGE_SIZE));
     assert_eq!(
         state(&app),
         [
-            ("Proxy".into(), true),
+            ("Proxy".into(), false),
             ("Germany".into(), false),
             ("Germany01".into(), false),
-            ("Canada".into(), true),
-            ("Canada01".into(), true),
+            ("Canada".into(), false),
+            ("Canada01".into(), false),
             ("Streaming".into(), true),
         ]
     );
 
-    // Manually collapse Canada again, then navigate to Subscriptions and back to Proxies:
-    // manual overrides and node offsets reset so only the active chain is expanded.
-    let _ = app.ui_intent(Intent::ToggleGroup, "Canada", "");
+    // Navigate to Subscriptions and back to Proxies: manual expansion is
+    // remembered for the session, node offsets reset.
     let _ = app.ui_intent(Intent::Navigate, "2", "");
-    assert!(app.group_expansion.is_empty());
+    assert_eq!(app.group_expansion.get("Streaming"), Some(&true));
+    assert_eq!(app.group_expansion.get("Canada"), Some(&false));
     assert!(app.group_offsets.is_empty());
     let _ = app.ui_intent(Intent::Navigate, "1", "");
     let mut returned = synchronized_reply(&app);
@@ -6618,12 +6619,12 @@ fn switching_active_chain_collapses_only_auto_expanded_groups_and_reentering_pro
     assert_eq!(
         state(&app),
         [
-            ("Proxy".into(), true),
+            ("Proxy".into(), false),
             ("Germany".into(), false),
             ("Germany01".into(), false),
-            ("Canada".into(), true),
-            ("Canada01".into(), true),
-            ("Streaming".into(), false),
+            ("Canada".into(), false),
+            ("Canada01".into(), false),
+            ("Streaming".into(), true),
         ]
     );
 }

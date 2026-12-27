@@ -1830,7 +1830,8 @@ impl App {
                 }
                 self.connection_sample_full = false;
                 self.page = page;
-                self.group_expansion.clear();
+                // Group expansion is remembered for the session: leaving
+                // and re-entering the proxies page keeps manual choices.
                 self.group_offsets.clear();
                 self.log_detail = None;
                 self.clear_connection_detail();
@@ -3188,7 +3189,6 @@ impl App {
                     self.cancel_delay_checks();
                     self.node_delays.clear();
                     self.proxy_order.get_mut().clear();
-                    self.group_expansion.clear();
                     self.group_offsets.clear();
                     self.cancel_site_checks();
                     self.connection_sample_full = false;
@@ -3272,17 +3272,8 @@ impl App {
                         self.connection_sample_full = false;
                     }
                     if reply.scope == Scope::Proxies && snapshot.running {
-                        if let Some(selected) = reply.selected_node.as_deref() {
-                            for group in
-                                clash_client_core::active_route::clear_collapsed_for_selected_group(
-                                    &mut self.group_expansion,
-                                    selected,
-                                    &snapshot.proxies,
-                                )
-                            {
-                                self.group_offsets.remove(group.as_str());
-                            }
-                        }
+                        // Selecting a node must not force groups open or
+                        // forget manual expansion choices.
                         self.proxy_order.get_mut().clear();
                         let proxies = &snapshot.proxies.proxies;
                         self.group_expansion

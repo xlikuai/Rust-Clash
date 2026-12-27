@@ -263,16 +263,16 @@ mod tests {
     fn group_expansion_follows_group_identity_after_filtering_and_pagination() {
         let mut overrides = BTreeMap::new();
         let chain = ["Proxy", "Canada", "Canada01"];
-        assert!(group_expanded("Proxy", &chain, "", 0, &overrides));
-        assert!(group_expanded("Canada", &chain, "", 1, &overrides));
-        assert!(group_expanded("Canada01", &chain, "", 2, &overrides));
+        assert!(!group_expanded("Proxy", &chain, "", 0, &overrides));
+        assert!(!group_expanded("Canada", &chain, "", 1, &overrides));
+        assert!(!group_expanded("Canada01", &chain, "", 2, &overrides));
         assert!(group_expanded("match", &[], "query", 0, &overrides));
         assert!(!group_expanded("later", &[], "query", 4, &overrides));
         overrides.insert("Canada".into(), false);
         overrides.insert("later".into(), true);
         assert!(!group_expanded("Canada", &chain, "query", 1, &overrides));
-        assert!(group_expanded("Proxy", &chain, "", 0, &overrides));
-        assert!(group_expanded("Canada01", &chain, "", 2, &overrides));
+        assert!(!group_expanded("Proxy", &chain, "", 0, &overrides));
+        assert!(!group_expanded("Canada01", &chain, "", 2, &overrides));
         assert!(group_expanded("later", &[], "", 7, &overrides));
         assert!(!group_expanded("other", &chain, "", 3, &overrides));
     }

@@ -67,19 +67,23 @@ pub fn active_chain_groups<'a>(active: Option<&str>, proxies: &'a Proxies) -> Ve
         .collect()
 }
 /// Determines whether a proxy group should be displayed expanded.
-/// Explicit user overrides win over defaults; otherwise groups on the active
-/// routing chain and leading search matches expand automatically.
+/// Groups start collapsed so the list stays quick to scan; explicit user
+/// overrides win, and leading search matches expand automatically. The
+/// active routing chain no longer expands its groups (the group header
+/// already names the selected node). `active_chain` is retained for
+/// call-site compatibility.
 pub fn group_expanded(
     name: &str,
-    active_chain: &[&str],
+    _active_chain: &[&str],
     query: &str,
     index: usize,
     search_expansion_limit: usize,
     overrides: &BTreeMap<String, bool>,
 ) -> bool {
-    overrides.get(name).copied().unwrap_or_else(|| {
-        active_chain.contains(&name) || (!query.is_empty() && index < search_expansion_limit)
-    })
+    overrides
+        .get(name)
+        .copied()
+        .unwrap_or_else(|| !query.is_empty() && index < search_expansion_limit)
 }
 /// Clears manual collapse overrides along a newly selected group's chain so the
 /// chosen branch expands automatically while preserving manual expand choices.
@@ -257,7 +261,7 @@ mod tests {
         assert!(active_chain_groups(None, &proxies).is_empty());
     }
     #[test]
-    fn group_expansion_distinguishes_manual_overrides_from_active_chain_defaults() {
+    fn group_expansion_defaults_collapsed_and_manual_overrides_win() {
         let proxies: Proxies = serde_json::from_value(serde_json::json!({"proxies": {
             "Proxy": {"type":"Selector", "now":"Germany", "all":["Germany", "Canada"]},
             "Germany": {"type":"Selector", "now":"Germany01", "all":["Germany01", "de-leaf"]},
@@ -271,7 +275,8 @@ mod tests {
         .unwrap();
         let mut overrides = BTreeMap::new();
         let germany_chain = active_chain_groups(Some("Proxy"), &proxies);
-        assert!(group_expanded(
+        // Active-chain groups stay collapsed by default.
+        assert!(!group_expanded(
             "Germany",
             &germany_chain,
             "",
@@ -279,7 +284,7 @@ mod tests {
             4,
             &overrides
         ));
-        assert!(group_expanded(
+        assert!(!group_expanded(
             "Germany01",
             &germany_chain,
             "",
@@ -334,14 +339,14 @@ mod tests {
             4,
             &overrides
         ));
-        // Explicitly selecting Canada clears its manual collapse while preserving manual expand.
+        // Clearing a manual collapse returns to the collapsed default.
         assert_eq!(
             clear_collapsed_for_selected_group(&mut overrides, "Canada", &canada_proxies),
             ["Canada", "Canada01"]
         );
         assert!(!overrides.contains_key("Canada"));
         assert_eq!(overrides.get("Canada01"), Some(&true));
-        assert!(group_expanded(
+        assert!(!group_expanded(
             "Canada",
             &canada_chain,
             "",

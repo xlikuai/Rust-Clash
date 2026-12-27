@@ -103,6 +103,10 @@ export component SettingsPage inherits PageSurface {
                         FormRow { title: @tr("托盘显示上传与下载速度");
                             Toggle { checked: UiData.tray-speed; enabled: !UiData.working; toggled(value) => { UiActions.dispatch(Intent.tray-speed, value ? "true" : "false", ""); } }
                         }
+                        Divider { }
+                        FormRow { title: @tr("连接显示进程");
+                            Toggle { checked: UiData.connection-process; enabled: !UiData.working && !UiData.protected && !UiData.protection-pending; toggled(value) => { UiActions.dispatch(Intent.connection-process, value ? "true" : "false", ""); } }
+                        }
                     }
                 }
                 network-section := SettingsSection {
