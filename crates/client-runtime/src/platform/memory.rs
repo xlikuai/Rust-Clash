@@ -63,7 +63,7 @@ pub fn release_unused_heap() {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::{
-            Memory::{HeapOptimizeResources, HeapSetInformation, SetProcessWorkingSetSize},
+            Memory::{HeapOptimizeResources, HeapSetInformation},
             SystemServices::{
                 HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION,
             },
@@ -86,8 +86,20 @@ pub fn release_unused_heap() {
             // Heap optimization alone leaves freed pages resident, so the
             // working set (what Task Manager shows) stays at its high-water
             // mark after heavy pages. Trimming returns those pages; live
-            // pages fault back in on demand.
-            SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            // pages fault back in on demand. Declared directly because the
+            // windows-sys binding sits behind an extra feature.
+            unsafe extern "system" {
+                fn SetProcessWorkingSetSize(
+                    process: *mut std::ffi::c_void,
+                    minimum: usize,
+                    maximum: usize,
+                ) -> i32;
+            }
+            SetProcessWorkingSetSize(
+                GetCurrentProcess().cast(),
+                usize::MAX,
+                usize::MAX,
+            );
         }
     }
 }
