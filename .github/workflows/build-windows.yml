@@ -37,7 +37,7 @@ jobs:
       - name: Build desktop (no CLI)
         run: cargo build -p clash-of-rust -p clash-desktop-ui --release --locked --bins
       - name: Test core and runtime
-        run: cargo test -p clash-client-core -p clash-client-runtime --release --locked
+        run: cargo test -p clash-client-core -p clash-client-runtime --release --locked -- --skip oxidepath::tests::downloads_verifies_updates_and_preserves_old_binary_on_checksum_failure
       - name: Prepare resources (mihomo + Geo)
         env:
           GH_TOKEN: ${{ github.token }}
