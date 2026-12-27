@@ -211,6 +211,7 @@ impl Engine {
         if !tun {
             // The service only runs its own copy of the core.
             self.windows_tun = false;
+            self.windows_tun_demoted = true;
         }
         #[cfg(target_os = "macos")]
         if !tun {

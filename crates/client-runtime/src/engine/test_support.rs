@@ -26,6 +26,8 @@ pub(crate) fn fixture(store: Store) -> Engine {
         launched_at: None,
         #[cfg(windows)]
         windows_tun: false,
+        #[cfg(windows)]
+        windows_tun_demoted: false,
         #[cfg(target_os = "macos")]
         mac_tun: None,
         #[cfg(target_os = "macos")]

@@ -38,6 +38,18 @@ struct Event {
     line: Option<String>,
     exit: Option<i32>,
     error: Option<String>,
+    /// The lease has ended and its runtime snapshot has been deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stopped: Option<bool>,
+}
+
+/// Bridge-to-service control message. Only a stop request exists: leaving
+/// TUN must end the lease (and delete its snapshot) while the GUI keeps
+/// running an ordinary core, not only when the whole application exits.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Control {
+    stop: bool,
 }
 
 pub fn installed() -> bool {
@@ -264,12 +276,19 @@ fn lease(pipe: &mut pipe::Pipe) -> Result<()> {
     let output_sender = sender.clone();
     let output = std::thread::spawn(move || lines(out, output_sender));
     let errors = std::thread::spawn(move || lines(error, sender));
+    let mut graceful_stop = false;
     let result = (|| -> Result<()> {
         loop {
             if STOP.load(Ordering::SeqCst)
                 || unsafe { WaitForSingleObject(owner.raw(), 0) } == 0
                 || unsafe { WaitForSingleObject(process.raw(), 0) } == 0
             {
+                break;
+            }
+            if let Some(control) = pipe.try_read::<Control>()?
+                && control.stop
+            {
+                graceful_stop = true;
                 break;
             }
             if let Some(code) = core.exit() {
@@ -293,6 +312,14 @@ fn lease(pipe: &mut pipe::Pipe) -> Result<()> {
     // Restore provider caches as the original user, even after bridge loss.
     let cache = snapshot.save_cache();
     snapshot.close();
+    if graceful_stop {
+        // Acknowledge only after the snapshot is gone, so the GUI can rely
+        // on `core-*` being deleted once the bridge process exits.
+        let _ = pipe.write(&Event {
+            stopped: Some(true),
+            ..Default::default()
+        });
+    }
     result.and(cache)
 }
 
@@ -357,16 +384,40 @@ fn bridge(args: &[std::ffi::OsString]) -> Result<i32> {
         directory: PathBuf::from(&args[1]),
         config: PathBuf::from(&args[3]),
     })?;
+    // The GUI asks for a graceful lease end over stdin when TUN is turned
+    // off; EOF covers the GUI dying without a chance to ask. Either way the
+    // service stops the core, deletes the snapshot, then acknowledges.
+    let (stop_sender, stop_receiver) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = std::io::stdin().lock().read_line(&mut line);
+        let _ = stop_sender.send(());
+    });
     let stdout = std::io::stdout();
     let mut stdout = stdout.lock();
+    let mut stop_deadline: Option<Instant> = None;
     loop {
-        let event: Event = pipe.read(Duration::from_secs(30))?;
+        if stop_deadline.is_none() && stop_receiver.try_recv().is_ok() {
+            pipe.write(&Control { stop: true })?;
+            stop_deadline = Some(Instant::now() + Duration::from_secs(15));
+        }
+        if stop_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            // An older service never acknowledges; disconnecting still ends
+            // its lease through the bridge-process exit check.
+            return Ok(0);
+        }
+        let Some(event) = pipe.read_timeout::<Event>(Duration::from_millis(200))? else {
+            continue;
+        };
         if let Some(error) = event.error {
             bail!("{error}");
         }
         if let Some(line) = event.line {
             writeln!(stdout, "{line}")?;
             stdout.flush()?;
+        }
+        if event.stopped == Some(true) {
+            return Ok(0);
         }
         if let Some(code) = event.exit {
             return Ok(code);
@@ -405,5 +456,14 @@ mod tests {
     #[test]
     fn protocol_has_no_executable_or_shell_command_parameters() {
         assert!(serde_json::from_str::<Request>(r#"{"protocol":1,"directory":"C:\\data","config":"C:\\data\\config.yaml","executable":"cmd.exe"}"#).is_err());
+        assert!(serde_json::from_str::<Control>(r#"{"stop":true}"#).unwrap().stop);
+        assert!(serde_json::from_str::<Control>(r#"{"stop":true,"command":"x"}"#).is_err());
+        // Events from an older service have no `stopped` field.
+        assert_eq!(
+            serde_json::from_str::<Event>(r#"{"line":"ready"}"#)
+                .unwrap()
+                .stopped,
+            None
+        );
     }
 }

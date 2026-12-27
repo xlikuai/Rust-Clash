@@ -4,8 +4,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::{
     Foundation::{
-        ERROR_FILE_NOT_FOUND, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
-        ERROR_PIPE_LISTENING, GetLastError, INVALID_HANDLE_VALUE,
+        ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_NO_DATA, ERROR_PIPE_BUSY,
+        ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING, GetLastError, INVALID_HANDLE_VALUE,
     },
     Storage::FileSystem::{
         CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
@@ -149,13 +149,15 @@ impl Pipe {
         }
         Ok(())
     }
-    pub fn read<T: DeserializeOwned>(&mut self, timeout: Duration) -> Result<T> {
-        let deadline = Instant::now() + timeout;
+    /// Read one complete message if it is already available. A closed pipe
+    /// reads as no message; callers that own a lease also watch the peer
+    /// process, which is what ends the lease in that case.
+    pub fn try_read<T: DeserializeOwned>(&mut self) -> Result<Option<T>> {
         loop {
             if let Some(end) = self.1.iter().position(|&b| b == b'\n') {
                 let result = serde_json::from_slice(&self.1[..end]).context("助手消息无效");
                 self.1.drain(..=end);
-                return result;
+                return result.map(Some);
             }
             ensure!(self.1.len() < LIMIT, "助手消息超过大小限制");
             let mut chunk = [0u8; 4096];
@@ -175,15 +177,37 @@ impl Pipe {
             {
                 // SAFETY: Capture this thread's last error before any other OS call.
                 let code = unsafe { GetLastError() };
-                ensure!(code == ERROR_NO_DATA, "助手连接已关闭：{code}");
+                ensure!(
+                    matches!(code, ERROR_NO_DATA | ERROR_BROKEN_PIPE),
+                    "助手连接已关闭：{code}"
+                );
+                return Ok(None);
             } else if count > 0 {
                 self.1.extend_from_slice(&chunk[..count as usize]);
                 continue;
             } else {
-                bail!("助手连接已关闭");
+                return Ok(None);
             }
-            ensure!(Instant::now() < deadline, "助手响应超时");
+        }
+    }
+
+    pub fn read_timeout<T: DeserializeOwned>(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<Option<T>> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(value) = self.try_read()? {
+                return Ok(Some(value));
+            }
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    pub fn read<T: DeserializeOwned>(&mut self, timeout: Duration) -> Result<T> {
+        self.read_timeout(timeout)?.context("助手响应超时")
     }
 }

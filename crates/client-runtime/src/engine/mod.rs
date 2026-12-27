@@ -245,6 +245,11 @@ pub struct Engine {
     launched_at: Option<String>,
     #[cfg(windows)]
     windows_tun: bool,
+    /// The privileged Windows core was demoted after leaving TUN. Saved
+    /// settings may still say TUN mid-transaction; do not let a restart
+    /// silently re-enter the service lease until TUN is chosen again.
+    #[cfg(windows)]
+    windows_tun_demoted: bool,
     #[cfg(target_os = "macos")]
     mac_tun: Option<platform::macos::tun::Session>,
     #[cfg(target_os = "macos")]
@@ -417,6 +422,8 @@ impl Engine {
             launched_at: None,
             #[cfg(windows)]
             windows_tun: false,
+            #[cfg(windows)]
+            windows_tun_demoted: false,
             #[cfg(target_os = "macos")]
             mac_tun: None,
             #[cfg(target_os = "macos")]
@@ -688,6 +695,7 @@ impl Engine {
         }
         #[cfg(windows)]
         if !self.running()
+            && !self.windows_tun_demoted
             && (self.settings.proxy_mode == ProxyMode::Tun
                 || self.settings.claude_protection.is_some())
         {
@@ -809,12 +817,23 @@ impl Engine {
         drop(direct);
         trace.stage("launch_core");
         diagnostics::core_event("start_requested", "engine.start", json!({}));
+        // The Windows TUN bridge takes its graceful-stop request on stdin;
+        // an ordinary core must not inherit a pipe it never reads.
+        #[cfg(windows)]
+        let stdin = if self.windows_tun {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        };
+        #[cfg(not(windows))]
+        let stdin = std::process::Stdio::null();
         let mut child = self
             .command()?
             .arg("-d")
             .arg(self.store.runtime())
             .arg("-f")
             .arg(path)
+            .stdin(stdin)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -1057,7 +1076,28 @@ impl Engine {
                 {
                     child.kill().await?;
                 }
-                #[cfg(not(target_os = "macos"))]
+                // Ask the TUN bridge to end its service lease gracefully:
+                // it exits only after the service has stopped the core and
+                // deleted the runtime snapshot. Killing it outright would
+                // leave that cleanup racing whatever starts next.
+                #[cfg(windows)]
+                let graceful = if self.windows_tun {
+                    use tokio::io::AsyncWriteExt;
+                    if let Some(mut stdin) = child.stdin.take() {
+                        let _ = stdin.write_all(b"stop\n").await;
+                        let _ = stdin.shutdown().await;
+                    }
+                    tokio::time::timeout(Duration::from_secs(15), child.wait())
+                        .await
+                        .is_ok()
+                } else {
+                    false
+                };
+                #[cfg(windows)]
+                if !graceful {
+                    child.kill().await?;
+                }
+                #[cfg(not(any(target_os = "macos", windows)))]
                 child.kill().await?;
             }
             let status = child.wait().await?;
@@ -2318,6 +2358,27 @@ impl Engine {
                 disk.err().map_or("成功".into(), |e| e.to_string())
             )));
         }
+        // Restoring a non-TUN mode also ends the privileged lease, so its
+        // snapshot does not linger until application exit.
+        #[cfg(windows)]
+        if protection.is_none() && !desired.tun && self.windows_tun {
+            let restored = async {
+                self.demote_windows_tun().await?;
+                self.proxy_mode(if desired.system_proxy {
+                    ProxyMode::System
+                } else {
+                    ProxyMode::Off
+                })
+                .await
+            }
+            .await;
+            if let Err(error) = restored {
+                append(
+                    &self.logs,
+                    format!("[客户端] TUN 快照清理未完成：{error:#}"),
+                );
+            }
+        }
         self.settings = candidate;
         self.start_protection_guard();
         self.node_root.lock().expect("header route lock").take();
@@ -2720,6 +2781,13 @@ impl Engine {
         let mut transaction =
             self.stage_mode_settings(&settings, configs.as_ref().map(|(_, next)| next.as_str()))?;
         let result = async {
+            // Leaving TUN ends the privileged lease and deletes its
+            // snapshot now, instead of at application exit. Demote before
+            // any routing reload so the ordinary core receives it.
+            #[cfg(windows)]
+            if mode != ProxyMode::Tun {
+                self.demote_windows_tun().await?;
+            }
             // Restore routing before the system sends traffic to the core.
             if let Some((_, next)) = &configs
                 && !settings.routes_direct()
@@ -2744,6 +2812,12 @@ impl Engine {
                 if let Some((previous, _)) = &configs {
                     self.api.reload_in_place(previous).await?;
                     self.mode(&current.mode).await?;
+                }
+                // A demoted core must re-enter the service lease before TUN
+                // can be patched back on.
+                #[cfg(windows)]
+                if previous == ProxyMode::Tun && !self.windows_tun {
+                    self.prepare_windows_tun(true, false).await?;
                 }
                 self.proxy_mode(previous).await
             }
@@ -2936,14 +3010,52 @@ impl Engine {
         if let Err(error) = self.resume(&previous).await {
             self.stop_process().await?;
             self.windows_tun = false;
+            self.windows_tun_demoted = true;
             self.resume(&previous)
                 .await
                 .context("服务启动失败后恢复原内核失败")?;
             return Err(error.context("Windows 网络助手启动失败，已恢复原代理模式"));
         }
+        self.windows_tun_demoted = false;
         append(
             &self.logs,
             "[客户端] Windows 网络服务已接管内核，桌面界面保持普通用户运行",
+        );
+        Ok(())
+    }
+
+    /// Leave the privileged Windows core behind when TUN is turned off.
+    /// Merely patching `tun.enable` keeps the service lease — and its
+    /// `core-*` runtime snapshot — alive until the whole application exits,
+    /// so restart as an ordinary core instead. The graceful bridge stop in
+    /// `stop_process` returns only after the snapshot has been deleted.
+    /// The caller applies the target proxy mode afterwards.
+    #[cfg(windows)]
+    async fn demote_windows_tun(&mut self) -> Result<()> {
+        if !self.windows_tun || !self.running() {
+            return Ok(());
+        }
+        let previous = self.restart_state().await?.context("请先启动内核")?;
+        let ordinary = RestartState {
+            tun: false,
+            system_proxy: false,
+            ..previous.clone()
+        };
+        self.stop().await?;
+        self.windows_tun = false;
+        self.windows_tun_demoted = true;
+        if let Err(error) = self.resume(&ordinary).await {
+            self.stop_process().await?;
+            self.windows_tun = true;
+            self.windows_tun_demoted = false;
+            self.resume(&previous)
+                .await
+                .context("切回普通内核失败后恢复 TUN 内核失败")?;
+            return Err(error.context("切回普通内核失败，已恢复 TUN 模式"));
+        }
+        append(
+            &self.logs,
+            "[客户端] 已切回普通用户内核，TUN 运行快照已清理",
         );
         Ok(())
     }
