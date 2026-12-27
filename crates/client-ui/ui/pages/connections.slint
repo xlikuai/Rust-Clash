@@ -4,18 +4,21 @@ import { Theme } from "../theme/palette.slint";
 import { UiData, UiActions, Intent } from "../state.slint";
 import { PageScroll, Label, Caption, Panel, ActionButton, Field, Badge } from "../components/controls.slint";
 import { ControlAccess } from "../components/control-access.slint";
+import { ChoiceBar } from "../components/sections.slint";
 import { GeometryTarget } from "../components/geometry.slint";
 component SortHeading inherits Rectangle {
     in property <string> label;
     in property <string> field;
     in property <bool> active;
     in property <bool> descending;
+    // Inert on the closed tab, whose order is fixed by closing time.
+    in property <bool> sortable: true;
     GeometryTarget { key: "connection-sort:" + root.field; bounds: [root.absolute-position.x, root.absolute-position.y, root.width, root.height]; }
     height: max(22px, Theme.detail-size * 1.5);
     min-width: 0px; preferred-width: 0px; horizontal-stretch: 1;
     accessible-role: button;
     accessible-label: root.label + (root.active ? (root.descending ? " ↓" : " ↑") : "");
-    accessible-action-default => { UiActions.dispatch(Intent.connection-sort, root.field, ""); }
+    accessible-action-default => { if root.sortable { UiActions.dispatch(Intent.connection-sort, root.field, ""); } }
     HorizontalLayout { spacing: 4px;
         Caption { text: root.label; min-width: 0px; color: root.active ? Theme.accent : Theme.secondary; }
         // Keep the indicator's geometry stable, including when no sort is active.
@@ -45,7 +48,7 @@ component SortHeading inherits Rectangle {
             }
         }
     }
-    TouchArea { mouse-cursor: pointer; clicked => { UiActions.dispatch(Intent.connection-sort, root.field, ""); } }
+    TouchArea { enabled: root.sortable; mouse-cursor: root.sortable ? pointer : default; clicked => { UiActions.dispatch(Intent.connection-sort, root.field, ""); } }
 }
 component ConnectionCloseButton inherits ActionButton {
     in property <string> connection-id;
@@ -132,7 +135,8 @@ export component ConnectionsPage inherits PageSurface {
         bottom: min(0px, scroll.visible-height - scroll.content-height);
         turn(direction, scope) => { UiActions.dispatch(Intent.list-page, "" + max(0, UiData.page-offset + direction * 60), ""); }
     }
-    property <string> sort-field: UiData.connection-sort;
+    property <bool> closed: UiData.connections-closed-tab;
+    property <string> sort-field: root.closed ? "" : UiData.connection-sort;
     property <bool> sort-descending: UiData.descending;
     property <int> page-revision;
     property <int> page-offset: UiData.page-offset;
@@ -145,8 +149,15 @@ export component ConnectionsPage inherits PageSurface {
     VerticalLayout {
         spacing: Theme.page-gap;
         HorizontalLayout { cross-axis-alignment: center; spacing: Theme.content-gap;
+            ChoiceBar {
+                available-width: 168px; horizontal-stretch: 0; geometry-prefix: "connection-tab";
+                options: [@tr("活跃"), @tr("已关闭")];
+                selected: root.closed ? 1 : 0;
+                chosen(index) => { UiActions.dispatch(Intent.connection-tab, "" + index, ""); }
+            }
             Field { placeholder: @tr("搜索域名、IP、规则或代理链"); focus-id: "page-search"; text <=> UiData.query; edited(value) => { UiActions.dispatch(Intent.query, value, ""); } }
-            Caption { text: @tr("{} 条活跃连接", UiData.connection-count); horizontal-stretch: 0; }
+            Caption { text: root.closed ? @tr("{} 条已关闭（近 30 秒）", UiData.closed-connection-count) : @tr("{} 条活跃连接", UiData.connection-count); horizontal-stretch: 0; }
+            if root.closed: ActionButton { text: @tr("清空"); quiet: true; compact: true; horizontal-stretch: 0; enabled: UiData.closed-connection-count != "0"; clicked => { UiActions.dispatch(Intent.clear-closed-connections, "", ""); } }
         }
         Panel {
             vertical-stretch: 1;
@@ -159,36 +170,54 @@ export component ConnectionsPage inherits PageSurface {
                     GeometryTarget { key: "connection-header"; bounds: [table-header.absolute-position.x, table-header.absolute-position.y, table-header.width, table-header.height]; }
                     Rectangle { y: parent.height - 1px; height: 1px; width: parent.width; background: Theme.line; }
                     HorizontalLayout { cross-axis-alignment: center; padding-left: 12px; padding-right: 12px; spacing: 12px;
-                        VerticalLayout { width: root.host-column; SortHeading { label: @tr("主机"); field: "name"; active: root.sort-field == "name"; descending: root.sort-descending; } SortHeading { label: @tr("时间"); field: "start"; active: root.sort-field == "start"; descending: root.sort-descending; } }
-                        VerticalLayout { width: root.rule-column; SortHeading { label: @tr("代理链"); field: "chain"; active: root.sort-field == "chain"; descending: root.sort-descending; } SortHeading { label: @tr("匹配规则"); field: "rule"; active: root.sort-field == "rule"; descending: root.sort-descending; } }
-                        VerticalLayout { width: root.speed-column; SortHeading { label: @tr("下载"); field: "download-rate"; active: root.sort-field == "download-rate"; descending: root.sort-descending; } SortHeading { label: @tr("累计"); field: "download-total"; active: root.sort-field == "download-total"; descending: root.sort-descending; } }
-                        VerticalLayout { width: root.speed-column; SortHeading { label: @tr("上传"); field: "upload-rate"; active: root.sort-field == "upload-rate"; descending: root.sort-descending; } SortHeading { label: @tr("累计"); field: "upload-total"; active: root.sort-field == "upload-total"; descending: root.sort-descending; } }
+                        VerticalLayout { width: root.host-column; SortHeading { label: @tr("主机"); field: "name"; active: root.sort-field == "name"; descending: root.sort-descending; sortable: !root.closed; } SortHeading { label: root.closed ? @tr("关闭时间") : @tr("时间"); field: "start"; active: root.sort-field == "start"; descending: root.sort-descending; sortable: !root.closed; } }
+                        VerticalLayout { width: root.rule-column; SortHeading { label: @tr("代理链"); field: "chain"; active: root.sort-field == "chain"; descending: root.sort-descending; sortable: !root.closed; } SortHeading { label: @tr("匹配规则"); field: "rule"; active: root.sort-field == "rule"; descending: root.sort-descending; sortable: !root.closed; } }
+                        VerticalLayout { width: root.speed-column;
+                            if root.closed: Rectangle { height: max(22px, Theme.detail-size * 1.5); }
+                            if !root.closed: SortHeading { label: @tr("下载"); field: "download-rate"; active: root.sort-field == "download-rate"; descending: root.sort-descending; }
+                            SortHeading { label: @tr("累计"); field: "download-total"; active: root.sort-field == "download-total"; descending: root.sort-descending; sortable: !root.closed; }
+                        }
+                        VerticalLayout { width: root.speed-column;
+                            if root.closed: Rectangle { height: max(22px, Theme.detail-size * 1.5); }
+                            if !root.closed: SortHeading { label: @tr("上传"); field: "upload-rate"; active: root.sort-field == "upload-rate"; descending: root.sort-descending; }
+                            SortHeading { label: @tr("累计"); field: "upload-total"; active: root.sort-field == "upload-total"; descending: root.sort-descending; sortable: !root.closed; }
+                        }
                         Rectangle { width: 72px; }
                     }
                 }
                 scroll := PageScroll {
                     opacity: page-entrance.progress;
-                    content-key: UiData.page-offset + "/" + UiData.query + "/" + UiData.connection-sort + "/" + (UiData.descending ? "desc" : "asc");
+                    content-key: UiData.page-offset + "/" + UiData.query + "/" + UiData.connection-sort + "/" + (UiData.descending ? "desc" : "asc") + "/" + (root.closed ? "closed" : "active");
                     content-y <=> UiData.scroll-connections;
                     for connection in UiData.connections: Rectangle {
                         height: root.row-height;
                         background: UiData.connection-selected-id == connection.id || row-area.pressed ? Theme.accent-wash : row-area.has-hover ? Theme.inset : Theme.surface;
                         animate background { duration: Motion.fast; enabled: Motion.active; }
                         Rectangle { y: parent.height - 1px; height: 1px; width: parent.width; background: Theme.subtle-line; }
-                        row-area := TouchArea { mouse-cursor: pointer; clicked => { UiActions.dispatch(Intent.connection-detail, connection.id, ""); } }
+                        // Closed rows have no detail view in this version.
+                        row-area := TouchArea { enabled: !root.closed; mouse-cursor: root.closed ? default : pointer; clicked => { UiActions.dispatch(Intent.connection-detail, connection.id, ""); } }
                         HorizontalLayout { cross-axis-alignment: center; padding-left: 12px; padding-right: 12px; spacing: 12px;
                             VerticalLayout { width: root.host-column; spacing: 4px; Label { text: connection.host; } Caption { text: connection.detail; } }
                             VerticalLayout { width: root.rule-column; spacing: 4px; Caption { text: connection.route; } Caption { text: connection.rule; color: Theme.muted; } }
-                            VerticalLayout { width: root.speed-column; spacing: 4px; Label { text: connection.down; font-size: Theme.detail-size; } Caption { text: connection.download; color: Theme.muted; } }
-                            VerticalLayout { width: root.speed-column; spacing: 4px; Label { text: connection.up; font-size: Theme.detail-size; } Caption { text: connection.upload; color: Theme.muted; } }
-                            ConnectionCloseSlot {
+                            VerticalLayout { width: root.speed-column; spacing: 4px;
+                                if root.closed: Rectangle { height: Theme.detail-size * 1.4; }
+                                if !root.closed: Label { text: connection.down; font-size: Theme.detail-size; }
+                                Caption { text: connection.download; color: Theme.muted; }
+                            }
+                            VerticalLayout { width: root.speed-column; spacing: 4px;
+                                if root.closed: Rectangle { height: Theme.detail-size * 1.4; }
+                                if !root.closed: Label { text: connection.up; font-size: Theme.detail-size; }
+                                Caption { text: connection.upload; color: Theme.muted; }
+                            }
+                            if root.closed: Rectangle { width: 72px; horizontal-stretch: 0; }
+                            if !root.closed: ConnectionCloseSlot {
                                 current-id: connection.id;
                                 page-offset: UiData.page-offset;
                             }
                         }
                     }
                     if UiData.connections.length == 0: Caption {
-                        text: @tr("没有匹配的连接"); height: 64px; horizontal-alignment: center;
+                        text: root.closed && UiData.query == "" ? @tr("近 30 秒没有已关闭的连接") : @tr("没有匹配的连接"); height: 64px; horizontal-alignment: center;
                     }
                     Rectangle {
                         height: 0px;

@@ -133,9 +133,7 @@ impl App {
             &mut groups,
             |(name, _)| name.as_str(),
             &self.snapshot.mode,
-            self.snapshot.active_group.as_deref(),
-            self.snapshot.route_group.as_deref(),
-            &self.snapshot.proxies,
+            &self.snapshot.group_order,
         );
         groups
     }
@@ -317,7 +315,44 @@ impl App {
         (total, rows)
     }
 
+    fn connection_item(
+        connection: &clash_of_rust::api::Connection,
+        detail: String,
+    ) -> ConnectionItem {
+        let rate = |value: Option<u64>| {
+            value.map_or_else(|| "—".into(), |value| format!("{}/s", bytes(value)))
+        };
+        ConnectionItem {
+            id: connection.id.as_ref().into(),
+            host: format!(
+                "{}:{}",
+                connection::name(connection),
+                connection.metadata.destination_port
+            )
+            .into(),
+            detail: detail.into(),
+            rule: format!("{} {}", connection.rule, connection.rule_payload)
+                .trim()
+                .into(),
+            route: connection
+                .chains
+                .iter()
+                .rev()
+                .map(|name| name.as_str())
+                .collect::<Vec<_>>()
+                .join(" → ")
+                .into(),
+            up: rate(connection.rates.map(|rate| rate.upload)).into(),
+            down: rate(connection.rates.map(|rate| rate.download)).into(),
+            upload: bytes(connection.upload).into(),
+            download: bytes(connection.download).into(),
+        }
+    }
+
     pub(super) fn connection_rows(&self) -> (usize, Vec<ConnectionItem>) {
+        if self.page == Page::Connections && self.closed_connections_tab {
+            return self.closed_connection_rows();
+        }
         let mut cached = self.connection_order.borrow_mut();
         let indices = cached.get_or_insert_with(|| {
             let query = self.query.to_lowercase();
@@ -345,42 +380,49 @@ impl App {
             .take(PAGE_SIZE)
             .map(|index| {
                 let connection = &self.snapshot.connections.connections[*index];
-                let rate = |value: Option<u64>| {
-                    value.map_or_else(|| "—".into(), |value| format!("{}/s", bytes(value)))
-                };
-                ConnectionItem {
-                    id: connection.id.as_ref().into(),
-                    host: format!(
-                        "{}:{}",
-                        connection::name(connection),
-                        connection.metadata.destination_port
-                    )
-                    .into(),
-                    detail: format!(
+                Self::connection_item(
+                    connection,
+                    format!(
                         "{} · {}",
                         connection.metadata.network,
                         format::date_text(&connection.start)
-                    )
-                    .into(),
-                    rule: format!("{} {}", connection.rule, connection.rule_payload)
-                        .trim()
-                        .into(),
-                    route: connection
-                        .chains
-                        .iter()
-                        .rev()
-                        .map(|name| name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" → ")
-                        .into(),
-                    up: rate(connection.rates.map(|rate| rate.upload)).into(),
-                    down: rate(connection.rates.map(|rate| rate.download)).into(),
-                    upload: bytes(connection.upload).into(),
-                    download: bytes(connection.download).into(),
-                }
+                    ),
+                )
             })
             .collect();
         (indices.len(), rows)
+    }
+
+    /// Closed tab: fixed most-recently-closed-first order (the sort
+    /// headings are inert there), reusing the same search and paging.
+    /// The time column shows when the closure was sampled, and rates
+    /// are already cleared on the retained entries.
+    fn closed_connection_rows(&self) -> (usize, Vec<ConnectionItem>) {
+        let query = self.query.to_lowercase();
+        let matched: Vec<_> = self
+            .closed_connections
+            .recent(std::time::Instant::now())
+            .filter(|entry| {
+                clash_client_core::connection::matches_query(&entry.connection, &query)
+            })
+            .collect();
+        let offset = self.list_offset.min(last_page_offset(matched.len()));
+        let rows = matched
+            .iter()
+            .skip(offset)
+            .take(PAGE_SIZE)
+            .map(|entry| {
+                Self::connection_item(
+                    &entry.connection,
+                    format!(
+                        "{} · {}",
+                        entry.connection.metadata.network,
+                        entry.closed_wall.format("%Y-%m-%d %H:%M:%S")
+                    ),
+                )
+            })
+            .collect();
+        (matched.len(), rows)
     }
 
     fn pager(&self, data: &UiData, total: usize, step: usize) {
@@ -833,6 +875,18 @@ impl App {
             get_descending,
             set_descending,
             self.connection_sort.descending
+        );
+        set!(
+            get_connections_closed_tab,
+            set_connections_closed_tab,
+            self.closed_connections_tab && self.page == Page::Connections
+        );
+        text!(
+            get_closed_connection_count,
+            set_closed_connection_count,
+            self.closed_connections
+                .recent_len(std::time::Instant::now())
+                .to_string()
         );
         set!(
             get_update_checking,

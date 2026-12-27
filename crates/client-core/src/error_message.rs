@@ -301,7 +301,12 @@ fn legacy_message(message: &str, language: Language) -> Option<&'static str> {
         "订阅名称不能为空" => "Subscription name cannot be empty",
         "订阅名称已存在" => "Subscription name already exists",
         "本地配置需要导入文件" => "Import a file for the local configuration",
-        "本地配置没有更新地址" => "The local configuration has no update URL",
+        "本地配置没有可重新读取的文件路径，请重新导入" => {
+            "The local configuration has no file path to re-read; import it again"
+        }
+        "重新读取本地文件失败，已保留原配置与运行状态" => {
+            "Failed to re-read the local file; the previous configuration and running state were kept"
+        }
         "删除订阅失败，原运行配置恢复失败" => {
             "Subscription deletion failed; the previous running configuration could not be restored"
         }

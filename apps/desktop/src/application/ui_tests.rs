@@ -2333,13 +2333,19 @@ fn profile_views_keep_local_actions_available_and_builtin_actions_disabled() {
     }
     for key in [
         "profile-use:fixture",
-        "profile-update:fixture",
         "profile-update:builtin",
         "profile-edit:builtin",
     ] {
         click_target(&window, key);
     }
     assert!(events.borrow().is_empty());
+    // A local profile can update: it re-reads its source file.
+    click_target(&window, "profile-update:fixture");
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[(Intent::UpdateProfile, "fixture".into(), "".into())]
+    );
+    events.borrow_mut().clear();
     click_target(&window, "profile-edit:fixture");
     assert_eq!(
         events.borrow().as_slice(),
@@ -6331,7 +6337,7 @@ fn every_page_projects_protection_readiness_and_discards_unconfirmed_success() {
 }
 
 #[test]
-fn entering_proxies_pins_and_expands_the_actual_group_without_reopening_a_manual_collapse() {
+fn entering_proxies_keeps_definition_order_and_expands_the_actual_group_without_reopening_a_manual_collapse() {
     let mut app = fixture(Page::Home);
     let _ = app.ui_intent(Intent::Navigate, "1", "");
     assert_eq!(app.page, Page::Proxies);
@@ -6341,6 +6347,7 @@ fn entering_proxies_pins_and_expands_the_actual_group_without_reopening_a_manual
         running: true,
         mode: "rule".into(),
         active_group: None,
+        group_order: vec!["ZZ Active".into(), "AA Unused".into()],
         proxies: serde_json::from_value(serde_json::json!({"proxies": {
             "AA Unused": {"type":"Selector", "now":"Leaf", "all":["Leaf"]},
             "ZZ Active": {"type":"Selector", "now":"Leaf", "all":["Leaf"]},
@@ -6372,12 +6379,12 @@ fn entering_proxies_pins_and_expands_the_actual_group_without_reopening_a_manual
     assert!(app.proxy_rows().1[0].0.expanded);
     app.snapshot.active_group = None;
     app.query.clear();
-    assert_eq!(app.proxy_rows().1[0].0.id.as_str(), "AA Unused");
+    assert_eq!(app.proxy_rows().1[0].0.id.as_str(), "ZZ Active");
     assert!(!app.proxy_rows().1[0].0.expanded);
 }
 
 #[test]
-fn entering_proxies_pins_and_expands_the_entire_active_chain_without_reopening_collapsed_steps() {
+fn entering_proxies_keeps_definition_order_and_expands_the_entire_active_chain_without_reopening_collapsed_steps() {
     let mut app = fixture(Page::Home);
     app.group_offsets.insert("Canada".into(), PAGE_SIZE);
     let _ = app.ui_intent(Intent::Navigate, "1", "");
@@ -6389,6 +6396,12 @@ fn entering_proxies_pins_and_expands_the_entire_active_chain_without_reopening_c
         mode: "rule".into(),
         active_group: Some("Proxy".into()),
         route_group: Some("Proxy".into()),
+        group_order: vec![
+            "Proxy".into(),
+            "Canada".into(),
+            "Canada01".into(),
+            "AA Unused".into(),
+        ],
         proxies: serde_json::from_value(serde_json::json!({"proxies": {
             "AA Unused": {"type":"Selector", "now":"Leaf", "all":["Leaf"]},
             "Canada": {"type":"Selector", "now":"Canada01", "all":["Canada01", "Leaf"]},
@@ -6473,6 +6486,14 @@ fn switching_active_chain_collapses_only_auto_expanded_groups_and_reentering_pro
         mode: "rule".into(),
         active_group: Some("Proxy".into()),
         route_group: Some("Proxy".into()),
+        group_order: vec![
+            "Proxy".into(),
+            "Germany".into(),
+            "Germany01".into(),
+            "Canada".into(),
+            "Canada01".into(),
+            "Streaming".into(),
+        ],
         proxies: serde_json::from_value(serde_json::json!({"proxies": {
             "Canada": {"type":"Selector", "now":"Canada01", "all":["Canada01", "ca-leaf"]},
             "Canada01": {"type":"URLTest", "now":"ca-leaf", "all":["ca-leaf"]},
@@ -6529,10 +6550,10 @@ fn switching_active_chain_collapses_only_auto_expanded_groups_and_reentering_pro
         state(&app),
         [
             ("Proxy".into(), true),
-            ("Canada".into(), false),
-            ("Canada01".into(), true),
             ("Germany".into(), false),
             ("Germany01".into(), false),
+            ("Canada".into(), false),
+            ("Canada01".into(), true),
             ("Streaming".into(), true),
         ]
     );
@@ -6551,10 +6572,10 @@ fn switching_active_chain_collapses_only_auto_expanded_groups_and_reentering_pro
         state(&app),
         [
             ("Proxy".into(), true),
-            ("Canada".into(), true),
-            ("Canada01".into(), true),
             ("Germany".into(), false),
             ("Germany01".into(), false),
+            ("Canada".into(), true),
+            ("Canada01".into(), true),
             ("Streaming".into(), true),
         ]
     );
@@ -6574,10 +6595,10 @@ fn switching_active_chain_collapses_only_auto_expanded_groups_and_reentering_pro
         state(&app),
         [
             ("Proxy".into(), true),
-            ("Canada".into(), true),
-            ("Canada01".into(), true),
             ("Germany".into(), false),
             ("Germany01".into(), false),
+            ("Canada".into(), true),
+            ("Canada01".into(), true),
             ("Streaming".into(), false),
         ]
     );
@@ -6629,20 +6650,21 @@ fn proxy_groups_default_to_all_and_keep_independent_node_pagination() {
     let (total, groups) = app.proxy_rows();
     assert_eq!(total, 9);
     assert_eq!(groups.len(), 9);
-    assert_eq!(groups[0].0.id, "Group 8");
-    assert!(groups[0].0.next);
-    assert_eq!(groups[0].1.len(), PAGE_SIZE / 2);
-    assert!(groups[1..].iter().all(|(_, nodes)| nodes.is_empty()));
+    // The active group expands in place; it is not pinned to the front.
+    assert_eq!(groups[8].0.id, "Group 8");
+    assert!(groups[8].0.next);
+    assert_eq!(groups[8].1.len(), PAGE_SIZE / 2);
+    assert!(groups[..8].iter().all(|(_, nodes)| nodes.is_empty()));
     let _ = app.ui_intent(Intent::GroupPage, "Group 8", "true");
-    assert!(app.proxy_rows().1[0].0.previous);
+    assert!(app.proxy_rows().1[8].0.previous);
     app.settings.proxy_groups_paginated = true;
     let (_, first_page) = app.proxy_rows();
     assert_eq!(first_page.len(), 8);
-    assert_eq!(first_page.last().unwrap().0.id, "Group 6");
+    assert_eq!(first_page.last().unwrap().0.id, "Group 7");
     app.list_offset = GROUP_PAGE_SIZE;
     let (_, last_page) = app.proxy_rows();
     assert_eq!(last_page.len(), 1);
-    assert_eq!(last_page[0].0.id, "Group 7");
+    assert_eq!(last_page[0].0.id, "Group 8");
     app.settings.proxy_groups_paginated = false;
     assert_eq!(app.proxy_rows().1.len(), 9);
     app.query = "Group 7".into();

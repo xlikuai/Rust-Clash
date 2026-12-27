@@ -355,6 +355,8 @@ enum Message {
     GroupPagination(bool),
     ProfilePagination(bool),
     ConnectionSort(ConnectionField),
+    ConnectionTab(bool),
+    ClearClosedConnections,
     SiteCategory(CategoryFilter),
     SiteStatus(StatusFilter),
     SiteRegion(RegionFilter),
@@ -570,6 +572,14 @@ struct App {
     proxy_order: RefCell<BTreeMap<clash_of_rust::api::Text, Vec<usize>>>,
     connection_sort: ConnectionSort,
     connection_order: RefCell<Option<Vec<usize>>>,
+    /// Connections that vanished between full samples while the
+    /// connections page is open, kept 30 seconds in memory only.
+    closed_connections: connection::ClosedConnections,
+    closed_connections_tab: bool,
+    /// The retained snapshot holds a full connections sample, so the
+    /// next one can be diffed against it. Preview or statistics-only
+    /// data must never serve as the diff baseline.
+    connection_sample_full: bool,
     delay_generation: u64,
     periodic_generation: u64,
     delay_aborters: BTreeMap<DelayBatch, AbortHandle>,
@@ -895,6 +905,9 @@ impl App {
             proxy_order: RefCell::new(BTreeMap::new()),
             connection_sort: ConnectionSort::default(),
             connection_order: RefCell::new(None),
+            closed_connections: connection::ClosedConnections::default(),
+            closed_connections_tab: false,
+            connection_sample_full: false,
             delay_generation: 0,
             periodic_generation: 0,
             delay_aborters: BTreeMap::new(),
@@ -1794,6 +1807,15 @@ impl App {
                 self.fake_ip_editor = false;
                 self.fake_ip_input.clear();
                 self.fake_ip_error.clear();
+                // Closed connections are sampled and retained only while
+                // the connections page is open; leaving releases them
+                // like other page data, and any navigation makes the
+                // next full sample a fresh diff baseline.
+                if self.page == Page::Connections && page != Page::Connections {
+                    self.closed_connections.clear();
+                    self.closed_connections_tab = false;
+                }
+                self.connection_sample_full = false;
                 self.page = page;
                 self.group_expansion.clear();
                 self.group_offsets.clear();
@@ -1830,6 +1852,15 @@ impl App {
             Message::ConnectionSort(field) => {
                 self.connection_sort.toggle(field);
                 *self.connection_order.get_mut() = None;
+                self.list_offset = 0;
+            }
+            Message::ConnectionTab(closed) => {
+                self.closed_connections_tab = closed;
+                self.list_offset = 0;
+                self.clear_connection_detail();
+            }
+            Message::ClearClosedConnections => {
+                self.closed_connections.clear();
                 self.list_offset = 0;
             }
             Message::NodeSort(mode) => {
@@ -2856,6 +2887,10 @@ impl App {
                 self.network_watch.finish(revision, routes);
             }
             Message::Tick => {
+                // Expire closed connections even when polling stalls or
+                // the window is hidden, so nothing is retained beyond
+                // the 30-second window.
+                self.closed_connections.prune(std::time::Instant::now());
                 self.offer_notification_settings();
                 if let Some(startup) = &self.tray_startup
                     && let Some(result) = startup.poll()
@@ -3138,6 +3173,7 @@ impl App {
                     self.group_expansion.clear();
                     self.group_offsets.clear();
                     self.cancel_site_checks();
+                    self.connection_sample_full = false;
                     self.claude.close();
                     self.claude.status = claude_view::Status::CoreStopped;
                 }
@@ -3190,6 +3226,33 @@ impl App {
                             elapsed,
                         );
                     }
+                    // Mirror of the rate diff: only consecutive full
+                    // samples taken while the connections page is open
+                    // may record closures. Other scopes keep the
+                    // retained connections untouched, and a preview
+                    // (Home) or stopped core resets the baseline so
+                    // the next full sample invents no closures.
+                    if reply.scope == Scope::Connections
+                        && snapshot.running
+                        && self.visible
+                        && self.page == Page::Connections
+                    {
+                        if self.connection_sample_full {
+                            self.closed_connections.observe(
+                                &self.snapshot.connections.connections,
+                                &snapshot.connections.connections,
+                                snapshot
+                                    .connections_sampled_at
+                                    .unwrap_or_else(std::time::Instant::now),
+                            );
+                        }
+                        self.connection_sample_full = true;
+                    } else if reply.scope == Scope::Home
+                        || (reply.scope == Scope::Connections && !snapshot.running)
+                        || !(self.visible && self.page == Page::Connections)
+                    {
+                        self.connection_sample_full = false;
+                    }
                     if reply.scope == Scope::Proxies && snapshot.running {
                         if let Some(selected) = reply.selected_node.as_deref() {
                             for group in
@@ -3226,6 +3289,7 @@ impl App {
                         snapshot.proxies = std::mem::take(&mut self.snapshot.proxies);
                         snapshot.active_group = self.snapshot.active_group.clone();
                         snapshot.route_group = self.snapshot.route_group.clone();
+                        snapshot.group_order = std::mem::take(&mut self.snapshot.group_order);
                     }
                     if snapshot.running
                         && self.visible
@@ -4159,6 +4223,58 @@ mod memory_tests {
             let _view = app.connection_rows();
         }
         assert!(app.connection_order.borrow().as_ref().unwrap().is_empty());
+    }
+
+    #[test]
+    fn closed_tab_rows_are_newest_first_searchable_and_released_on_leave() {
+        let mut app = App::initial_state(Err(anyhow::anyhow!("view test")), None);
+        let previous: clash_of_rust::api::Connections = serde_json::from_value(serde_json::json!({"connections":[
+            {"id":"old", "metadata":{"host":"old.test", "network":"tcp", "destinationPort":"443"}, "rule":"Match", "chains":["Proxy"], "download": 2048},
+            {"id":"alive", "metadata":{"host":"alive.test"}, "rule":"Match", "chains":["Proxy"]},
+            {"id":"new", "metadata":{"host":"new.test", "network":"udp", "destinationPort":"53"}, "rule":"Match", "chains":["DIRECT"]}
+        ]})).unwrap();
+        let current: clash_of_rust::api::Connections = serde_json::from_value(serde_json::json!({"connections":[
+            {"id":"alive", "metadata":{"host":"alive.test"}, "rule":"Match", "chains":["Proxy"]}
+        ]})).unwrap();
+        app.closed_connections.observe(
+            &previous.connections,
+            &current.connections,
+            std::time::Instant::now(),
+        );
+        app.page = Page::Connections;
+        // The active tab still projects the snapshot, not the buffer.
+        app.snapshot.connections = current;
+        let (total, rows) = app.connection_rows();
+        assert_eq!(total, 1);
+        assert_eq!(rows[0].id.as_str(), "alive");
+        let _ = app.update(Message::ConnectionTab(true));
+        let (total, rows) = app.connection_rows();
+        assert_eq!(total, 2);
+        assert_eq!(
+            rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["new", "old"]
+        );
+        assert!(rows[1].detail.starts_with("tcp · "));
+        assert_eq!(rows[1].download.as_str(), "2.0 KiB");
+        assert_eq!(rows[1].down.as_str(), "—");
+        let _ = app.update(Message::Query("old.test".into()));
+        let (total, rows) = app.connection_rows();
+        assert_eq!(total, 1);
+        assert_eq!(rows[0].id.as_str(), "old");
+        let _ = app.update(Message::Query(String::new()));
+        let _ = app.update(Message::ClearClosedConnections);
+        assert_eq!(app.connection_rows().0, 0);
+        // Leaving the page releases retained entries and the tab choice.
+        app.closed_connections.observe(
+            &previous.connections,
+            &[],
+            std::time::Instant::now(),
+        );
+        assert!(!app.closed_connections.is_empty());
+        let _ = app.update(Message::Navigate(Page::Home));
+        assert!(app.closed_connections.is_empty());
+        assert!(!app.closed_connections_tab);
+        assert!(!app.connection_sample_full);
     }
 
     #[test]

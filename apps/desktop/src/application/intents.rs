@@ -37,6 +37,8 @@ fn allowed_during_protection(intent: Intent, value: &str) -> bool {
             | Intent::NodeDelay
             | Intent::ListPage
             | Intent::ConnectionSort
+            | Intent::ConnectionTab
+            | Intent::ClearClosedConnections
             | Intent::ConnectionDetail
             | Intent::OpenProfiles
             | Intent::CloseProfile
@@ -189,6 +191,8 @@ impl App {
             Intent::NodeDelay => Message::NodeDelay(a.into()),
             Intent::ListPage => Message::ListPage(a.parse().unwrap_or(0)),
             Intent::ConnectionDetail => Message::ConnectionDetail(a.into()),
+            Intent::ConnectionTab => Message::ConnectionTab(a == "1" || a == "true"),
+            Intent::ClearClosedConnections => Message::ClearClosedConnections,
             Intent::CloseConnection => Message::Action(Action::Close(a.into())),
             Intent::CloseAll => Message::Action(Action::CloseAll),
             Intent::ProfileName => Message::ProfileName(a.into()),

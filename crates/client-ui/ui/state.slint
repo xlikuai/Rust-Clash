@@ -7,7 +7,7 @@ export { DetailItem, FakeIpExclusionItem, CoreItem, CoreReleaseItem, NodeItem, N
 export enum Intent {
     navigate, query, dismiss-notice, system-notification, restart-core, mode, proxy-mode,
     node-sort, toggle-group, delay-all, group-delay, group-page, select-node, node-delay,
-    list-page, connection-sort, connection-detail, close-connection, close-all,
+    list-page, connection-sort, connection-tab, clear-closed-connections, connection-detail, close-connection, close-all,
     profile-name, profile-source, import-profile, pick-file, open-profiles,
     activate-profile, update-profile, delete-profile, edit-profile, add-profile,
     edit-name, edit-source, save-profile, close-profile,
@@ -123,6 +123,8 @@ export global UiData {
     in-out property <[GroupItem]> groups;
     in-out property <[ProfileItem]> profiles;
     in-out property <[ConnectionItem]> connections;
+    in-out property <bool> connections-closed-tab;
+    in-out property <string> closed-connection-count: "0";
     in-out property <string> connection-sort;
     in-out property <bool> descending: true;
     in-out property <[RuleItem]> rules;

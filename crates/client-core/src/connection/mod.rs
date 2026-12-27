@@ -2,7 +2,10 @@
 use crate::api::{Connection, ConnectionRates};
 use crate::config::Language;
 use crate::messages;
-use std::{cmp::Ordering, time::Duration};
+use std::{
+    cmp::Ordering,
+    time::{Duration, Instant},
+};
 
 pub fn hostname(connection: &Connection) -> &str {
     if connection.metadata.sniff_host.is_empty() {
@@ -158,6 +161,122 @@ pub fn sample_rates(current: &mut [Connection], previous: &[Connection], elapsed
                 download: (download as f64 / seconds) as u64,
             });
         }
+    }
+}
+
+/// How long a connection that vanished between two full samples stays
+/// visible as closed. Retention is in-memory only and sampling happens
+/// solely while the connections page is open, so the background keeps
+/// pulling statistics without retaining connection metadata.
+pub const CLOSED_RETENTION: Duration = Duration::from_secs(30);
+/// Bound the buffer against pathological churn inside the retention
+/// window; the oldest entries are dropped first.
+const CLOSED_LIMIT: usize = 4096;
+
+#[derive(Debug, Clone)]
+pub struct ClosedConnection {
+    /// Last sampled state. Traffic totals are the final sampled values,
+    /// so the last fraction of a second before closing is not counted.
+    pub connection: Connection,
+    pub closed_at: Instant,
+    pub closed_wall: chrono::DateTime<chrono::Local>,
+}
+
+impl ClosedConnection {
+    fn expired(&self, now: Instant) -> bool {
+        now.checked_duration_since(self.closed_at)
+            .is_some_and(|age| age >= CLOSED_RETENTION)
+    }
+}
+
+/// Recently closed connections, oldest first.
+#[derive(Debug, Default)]
+pub struct ClosedConnections {
+    entries: Vec<ClosedConnection>,
+}
+
+impl ClosedConnections {
+    /// Diff two consecutive full samples: connections present in
+    /// `previous` but absent from `current` are recorded as closed at
+    /// `now` (the current sample time). Identity is id + start time, so
+    /// a reused id with a new start still records the old connection.
+    /// Callers must only pass full samples taken while the connections
+    /// page is open; preview or statistics-only data would invent or
+    /// miss closures.
+    pub fn observe(&mut self, previous: &[Connection], current: &[Connection], now: Instant) {
+        self.prune(now);
+        let mut alive: Vec<_> = current
+            .iter()
+            .map(|connection| (connection.id.as_ref(), connection.start.as_ref()))
+            .collect();
+        alive.sort_unstable();
+        let is_alive = |connection: &Connection| {
+            alive
+                .binary_search(&(connection.id.as_ref(), connection.start.as_ref()))
+                .is_ok()
+        };
+        // A connection that reappears was not closed after all.
+        self.entries.retain(|entry| !is_alive(&entry.connection));
+        let mut known: Vec<_> = self
+            .entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.connection.id.as_ref(),
+                    entry.connection.start.as_ref(),
+                )
+            })
+            .collect();
+        known.sort_unstable();
+        for old in previous {
+            if is_alive(old)
+                || known
+                    .binary_search(&(old.id.as_ref(), old.start.as_ref()))
+                    .is_ok()
+            {
+                continue;
+            }
+            let mut connection = old.clone();
+            connection.rates = None;
+            self.entries.push(ClosedConnection {
+                connection,
+                closed_at: now,
+                closed_wall: chrono::Local::now(),
+            });
+        }
+        if self.entries.len() > CLOSED_LIMIT {
+            let excess = self.entries.len() - CLOSED_LIMIT;
+            self.entries.drain(..excess);
+        }
+    }
+
+    pub fn prune(&mut self, now: Instant) {
+        self.entries.retain(|entry| !entry.expired(now));
+        if self.entries.is_empty() {
+            self.entries.shrink_to_fit();
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.entries.shrink_to_fit();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Unexpired entries, most recently closed first. Filtering here as
+    /// well as in `prune` keeps the display exact even between prunes.
+    pub fn recent(&self, now: Instant) -> impl Iterator<Item = &ClosedConnection> {
+        self.entries
+            .iter()
+            .rev()
+            .filter(move |entry| !entry.expired(now))
+    }
+
+    pub fn recent_len(&self, now: Instant) -> usize {
+        self.recent(now).count()
     }
 }
 
@@ -509,5 +628,90 @@ mod tests {
         let old = [row("a", 10)];
         sample_rates(&mut current, &old, Duration::ZERO);
         assert!(current[0].rates.is_none());
+    }
+
+    fn closed_ids(closed: &ClosedConnections, now: Instant) -> Vec<&str> {
+        closed
+            .recent(now)
+            .map(|entry| entry.connection.id.as_ref())
+            .collect()
+    }
+
+    #[test]
+    fn vanished_connections_are_recorded_newest_first_without_rates() {
+        let now = Instant::now();
+        let mut previous = vec![row("a", 100), row("b", 200), row("c", 300)];
+        previous[0].rates = Some(ConnectionRates {
+            upload: 1,
+            download: 2,
+        });
+        let current = [row("b", 250)];
+        let mut closed = ClosedConnections::default();
+        closed.observe(&previous, &current, now);
+        // Same-sample closures keep reverse sample order; b is still alive.
+        assert_eq!(closed_ids(&closed, now), ["c", "a"]);
+        let entry = closed.recent(now).last().unwrap();
+        assert_eq!(entry.connection.download, 100);
+        assert!(entry.connection.rates.is_none());
+        assert_eq!(entry.closed_at, now);
+        // Re-observing the same pair of frames records nothing twice.
+        closed.observe(&previous, &current, now + Duration::from_secs(1));
+        assert_eq!(closed_ids(&closed, now), ["c", "a"]);
+        // A later closure sorts ahead of the earlier ones.
+        closed.observe(&current, &[], now + Duration::from_secs(2));
+        assert_eq!(
+            closed_ids(&closed, now + Duration::from_secs(2)),
+            ["b", "c", "a"]
+        );
+    }
+
+    #[test]
+    fn reused_id_with_new_start_records_the_old_connection() {
+        let now = Instant::now();
+        let previous = [row("same", 100)];
+        let mut current = [row("same", 5)];
+        current[0].start = "2026-10-11T10:00:05Z".into();
+        let mut closed = ClosedConnections::default();
+        closed.observe(&previous, &current, now);
+        assert_eq!(closed_ids(&closed, now), ["same"]);
+        assert_eq!(
+            closed.recent(now).next().unwrap().connection.download,
+            100
+        );
+        // If the recorded connection reappears it was not closed.
+        closed.observe(&current, &previous, now + Duration::from_secs(1));
+        let entries: Vec<_> = closed.recent(now).collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].connection.download, 5);
+    }
+
+    #[test]
+    fn closed_entries_expire_after_thirty_seconds_and_clear_empties() {
+        let now = Instant::now();
+        let mut closed = ClosedConnections::default();
+        closed.observe(&[row("a", 1)], &[], now);
+        assert_eq!(closed.recent_len(now + Duration::from_secs(29)), 1);
+        assert_eq!(closed.recent_len(now + CLOSED_RETENTION), 0);
+        // Expiry is also enforced by the next observation, not just display.
+        closed.observe(&[], &[], now + CLOSED_RETENTION);
+        assert!(closed.is_empty());
+        closed.observe(&[row("b", 1)], &[], now);
+        closed.clear();
+        assert!(closed.is_empty());
+        assert_eq!(closed.recent_len(now), 0);
+    }
+
+    #[test]
+    fn closed_buffer_is_bounded_and_drops_the_oldest_first() {
+        let now = Instant::now();
+        let previous: Vec<_> = (0..CLOSED_LIMIT + 5)
+            .map(|index| row(&index.to_string(), 0))
+            .collect();
+        let mut closed = ClosedConnections::default();
+        closed.observe(&previous, &[], now);
+        assert_eq!(closed.recent_len(now), CLOSED_LIMIT);
+        let ids = closed_ids(&closed, now);
+        assert_eq!(ids.first(), Some(&(CLOSED_LIMIT + 4).to_string().as_str()));
+        assert_eq!(ids.last(), Some(&"5"));
     }
 }
