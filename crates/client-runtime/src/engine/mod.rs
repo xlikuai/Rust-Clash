@@ -1963,10 +1963,10 @@ impl Engine {
                 else {
                     continue;
                 };
-                if provider["type"].as_str() != Some("http") {
+                if provider.get("type").and_then(|v| v.as_str()) != Some("http") {
                     continue;
                 }
-                match provider["path"].as_str() {
+                match provider.get("path").and_then(|v| v.as_str()) {
                     Some(path) => files.push(std::path::PathBuf::from(path)),
                     None => {
                         // Mihomo's default cache locations when the
