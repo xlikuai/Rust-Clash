@@ -52,7 +52,7 @@ pub fn release_unused_heap() {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     {
         let mut last = LAST.lock().unwrap_or_else(|error| error.into_inner());
-        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(30)) {
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(15)) {
             return;
         }
         *last = Some(Instant::now());
@@ -134,11 +134,12 @@ pub fn release_unused_heap() {
             // next repaint faulted back in, making steady CPU worse than
             // upstream (which never trims and sits at several hundred MB).
             // But never trimming while focused let the heap high-water
-            // mark sit at 370MB on the proxies page. 192MB is the
-            // balance: ordinary pages (~120MB) never trim, and the UI's
-            // 30s periodic check pulls a bloated peak back to the live
-            // set at most twice a minute, so the fault-back cost stays
-            // amortized instead of spiking every repaint.
+            // mark sit at 376MB on the proxies page (settings ~134MB,
+            // idle ~59MB, hardware acceleration on). 160MB is the
+            // balance: ordinary pages never trim, and the UI's 15s
+            // periodic check pulls a bloated peak back toward the live
+            // set within seconds, so the fault-back cost stays amortized
+            // instead of spiking every repaint.
             let mut counters = ProcessMemoryCounters {
                 cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
                 page_fault_count: 0,
@@ -156,7 +157,7 @@ pub fn release_unused_heap() {
                 &mut counters,
                 counters.cb,
             ) != 0;
-            if !measured || counters.working_set_size > 192 * 1024 * 1024 {
+            if !measured || counters.working_set_size > 160 * 1024 * 1024 {
                 SetProcessWorkingSetSize(
                     GetCurrentProcess().cast(),
                     usize::MAX,

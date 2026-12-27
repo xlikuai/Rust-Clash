@@ -1,6 +1,6 @@
 import { ListView } from "../components/page-list.slint";
 import { PageTurn } from "../components/page-turn.slint";
-import { PageSurface, ContentReveal, Disclosure, Entrance, Motion } from "../components/motion.slint";
+import { PageSurface, ContentReveal, Disclosure, Motion } from "../components/motion.slint";
 import { Theme } from "../theme/palette.slint";
 import { UiData, UiActions, Intent, NodeItem, NodePair } from "../state.slint";
 import { CardGrid } from "../components/card-grid.slint";
@@ -93,10 +93,9 @@ export component ProxiesPage inherits PageSurface {
             }
         }
     }
-    property <int> list-revision;
-    property <string> list-key: UiData.page-offset + "/" + UiData.node-sort + "/" + (UiData.groups-paginated ? "paged" : "all");
-    changed list-key => { root.list-revision += 1; }
-    list-entrance := Entrance { revision: root.list-revision; enabled: root.list-revision > 0 && Motion.layout-active; }
+    // No list-wide entrance opacity: with hardware acceleration an opacity
+    // below 1 forces the whole (tall) list into an off-screen layer, which
+    // is a large part of this page's memory peak. PageSurface still fades.
     VerticalLayout {
             spacing: Theme.page-gap;
             HorizontalLayout { cross-axis-alignment: center; spacing: Theme.content-gap;
@@ -111,7 +110,6 @@ export component ProxiesPage inherits PageSurface {
                 }
             }
             list := ListView {
-                opacity: list-entrance.progress;
                 content-key: UiData.page-offset + "/" + UiData.query + "/" + UiData.node-sort + "/" + (UiData.groups-paginated ? "paged" : "all");
                 content-y <=> UiData.scroll-proxies;
                 for group in UiData.groups: Rectangle {
@@ -135,6 +133,9 @@ export component ProxiesPage inherits PageSurface {
                     UiActions.dispatch(Intent.toggle-group, group.id, "");
                 }
                 vertical-padding: 12px; gap: 10px;
+                // 28 group cards each carrying a blurred shadow texture is
+                // pure overhead on this page; node cards already opt out.
+                shadow-blur: 0px; shadow-offset-y: 0px;
                 HorizontalLayout { cross-axis-alignment: center; spacing: Theme.content-gap;
                     header := Rectangle {
                         GeometryTarget { key: "group:" + group.id; bounds: [header.absolute-position.x, header.absolute-position.y, header.width, header.height]; }

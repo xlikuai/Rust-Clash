@@ -747,13 +747,13 @@ pub fn run() -> anyhow::Result<()> {
     let weak = window.as_weak();
     // Periodic bloat check: reclaim used to fire only on focus loss or
     // occlusion, so a focused proxies page kept its heap high-water mark
-    // (~370MB) indefinitely. release_unused_heap self-gates (30s throttle,
-    // trims only above 192MB), so this timer is a cheap no-op on ordinary
-    // pages and bounds the peak within half a minute on heavy ones.
+    // (~376MB) indefinitely. release_unused_heap self-gates (15s throttle,
+    // trims only above 160MB), so this timer is a cheap no-op on ordinary
+    // pages and bounds the peak within seconds on heavy ones.
     let periodic_reclaim = Timer::default();
     periodic_reclaim.start(
         slint::TimerMode::Repeated,
-        Duration::from_secs(30),
+        Duration::from_secs(15),
         clash_desktop_shell::platform::memory::release_unused_heap,
     );
     FRONTEND.with(|slot| {
@@ -895,7 +895,7 @@ fn packet(bytes: &[u8]) {
                     .sum();
                 // Upstream reclaim on page switch / node shrink, restored:
                 // it is safe now because release_unused_heap is throttled
-                // (30s) and only trims the working set above 192MB, so
+                // (15s) and only trims the working set above 160MB, so
                 // landing on the proxies page no longer evicts live
                 // glyph/card pages, while leaving a heavy page still
                 // returns its heap high-water mark promptly.
