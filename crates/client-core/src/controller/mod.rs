@@ -981,8 +981,16 @@ impl Api {
         decode_json(Self::checked(response).await?).await
     }
     pub async fn patch(&self, body: Value) -> Result<()> {
+        self.patch_with_timeout(body, Duration::from_secs(8)).await
+    }
+    /// Applying TUN creates an adapter and rewrites routes, which can keep
+    /// the controller busy far longer than an ordinary config change —
+    /// especially right after the privileged core was replaced. Those
+    /// callers get a deadline of their own instead of the poll timeout.
+    pub async fn patch_with_timeout(&self, body: Value, timeout: Duration) -> Result<()> {
         Self::checked(
             self.request(Method::PATCH, self.url(&["configs"])?)
+                .timeout(timeout)
                 .json(&body)
                 .send()
                 .await?,

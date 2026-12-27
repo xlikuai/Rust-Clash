@@ -3222,11 +3222,53 @@ impl Engine {
                 bail!("mihomo 缺少 TUN 网络权限，请点击 TUN 模式完成授权");
             }
         }
-        self.api
-            .patch(json!({"tun":{"enable":enabled}}))
-            .await
-            .context("TUN 切换失败；请确认内核拥有创建虚拟网卡及修改路由的权限")?;
-        let config: Value = self.api.get("configs").await?;
+        // Enabling TUN after a core replacement can take well over the
+        // ordinary controller timeout while Windows tears the old adapter
+        // down and the new core creates its own. Give the patch a long
+        // deadline, and if it still times out, check whether the core
+        // applied it anyway before declaring failure and rolling the whole
+        // core switch back.
+        let patched = self
+            .api
+            .patch_with_timeout(
+                json!({"tun":{"enable":enabled}}),
+                Duration::from_secs(30),
+            )
+            .await;
+        let config: Value = match patched {
+            Ok(()) => self.api.get("configs").await?,
+            Err(error) => {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+                let mut applied = None;
+                while tokio::time::Instant::now() < deadline {
+                    if let Ok(Ok(config)) = tokio::time::timeout(
+                        Duration::from_secs(3),
+                        self.api.get::<Value>("configs"),
+                    )
+                    .await
+                        && config["tun"]["enable"].as_bool() == Some(enabled)
+                    {
+                        applied = Some(config);
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+                match applied {
+                    Some(config) => {
+                        append(
+                            &self.logs,
+                            "[客户端] TUN 切换请求超时，但内核已生效，继续使用新内核",
+                        );
+                        config
+                    }
+                    None => {
+                        return Err(error.context(
+                            "TUN 切换失败；请确认内核拥有创建虚拟网卡及修改路由的权限",
+                        ));
+                    }
+                }
+            }
+        };
         if config["tun"]["enable"].as_bool() != Some(enabled) {
             bail!("TUN 状态未生效，请查看内核日志和权限");
         }
