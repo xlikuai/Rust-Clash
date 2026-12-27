@@ -6,7 +6,8 @@
 > 使用者视角的操作说明见 [使用手册](rust-clash-user-manual.md)。
 >
 > 基线：上游 `0.7.7-dev.11.direct-latency`（提交 `e70ba931`）。
-> 最后一版构建：GitHub Actions run `52133990337`（head `33b93357`），artifact `Rust-Clash-portable`。
+> 最后一版构建：GitHub Actions run `52152440300`（head `20fdd3b6`，2026-12-28 使用者实机确认可用），
+> artifact `Rust-Clash-portable`（76,358,578 B，保留至 2027-01-10）。
 > 许可证沿用上游 GPL-3.0-only（部分 IP 检测代码 AGPL-3.0），见仓库 `LICENSE`。
 
 ## 1. 定位与形态
@@ -225,13 +226,55 @@ mihomo 内核为独立进程，普通模式以当前用户运行，TUN 模式由
   UDP 短连接、已退出进程可能查不到显示「—」；每条新连接一次进程表查询，
   几千连接频繁新建时有额外 CPU，可关开关。
 
-### 4.11 UI 内存工作集修剪（`bd45491c`、`fb88eb56`）
+### 4.11 UI CPU / 内存优化历程（多轮，含教训）
 
-- 现象：翻代理页（几百节点卡片、国旗 emoji 字形缓存、嵌入字体触碰页）后
-  UI 工作集停在约 100 MB 高水位不回落（上游回收只优化堆、不修剪工作集）。
-- 改法：Windows 回收在堆优化后加 `SetProcessWorkingSetSize(-1,-1)` 修剪工作集
-  （宿主与 UI 共用回收函数）；UI 新增触发：窗口失焦 5 秒后、被遮挡 2 秒后自动回收，
-  原切页面/节点数减少时回收保留。刚启动未翻大页面应在四五十 MB 量级。
+使用者实机数据驱动（Win10，窗口 985×693）；上游官方版对照约 CPU 8% / 内存 430 MB 常驻。
+最终状态（run `52152440300`）使用者确认可用：静默约 0.5% / 59 MB，
+设置页约 7% / 134 MB（硬件加速开），代理页峰值明显低于此前 376 MB 且十几秒内回落。
+关窗/最小化到托盘后 UI 进程退出、CPU 归零是上游双进程设计，不是 bug。
+
+1. **工作集修剪初版（`bd45491c`、`fb88eb56`）**：翻代理页后 UI 工作集停在约
+   100 MB 高水位（上游回收只优化堆、不修剪）。Windows 回收在堆优化后加
+   `SetProcessWorkingSetSize(-1,-1)`（宿主/UI 共用，`crates/client-runtime/src/platform/memory.rs`）；
+   失焦 5 秒、遮挡 2 秒触发。结果内存压到 16–25 MB，但 CPU 瞬间飙到 11–23%。
+2. **修剪节流（`8dbbf3e0`）**：根因修剪太勤且不可取消，把活页调出、每秒重绘再
+   fault 回来。全局节流 20 秒一次；工作集 ≤48 MB 只优化堆不修剪；失焦/遮挡回收
+   改可取消定时器（失焦 15 秒、遮挡 10 秒，重新聚焦即取消）；切页回收 350ms→3 秒。
+3. **局部重绘（`4125ad1d`、`166dd374`）**：宿主每秒帧数值必变，UI 原无条件
+   `repaint::invalidate` 整窗标脏，软件渲染每秒整窗重绘主题大图/渐变/阴影。
+   改为整窗失效只给切页/语言/外观/主题变化（`apps/desktop-ui/src/process.rs` 的
+   paint_key 比对），普通帧靠 Slint 属性脏区局部重绘；静态页轮询 1 秒→3 秒。
+   单独此轮未压住 CPU（仍 28%），因为真热点在下一项。
+4. **animation-tick 真热点（`4cc678d4`）**：通知倒计时条、不确定进度条、忙碌转圈
+   三处 `animation-tick()` 绑定让 Slint 每显示帧请求重绘，软件渲染 60fps 重绘
+   阴影/渐变，与主题无关（白色主题同样 28%）。改定时器步进：倒计时 200ms/步
+   （后放宽 500ms）、进度条与转圈 100ms/步（`crates/client-ui/ui/components/motion.slint`）；
+   去掉每帧无条件 `request_redraw()`；`notice_elapsed` 量化到整秒恢复帧字节去重。
+   代价：进度/转圈/倒计时略带步进感。
+5. **与上游对齐平衡（`7a7a9929`、`03f50e5f`、`4c6e7d3d`、`36b3d583`）**：
+   逐项 diff 结论——字体/季节主题/构建优化级别（opt-level="s"）/硬件加速默认关
+   与上游一致；我们的渲染与轮询改动都是减负（上游每帧整窗失效 + 全 1 秒轮询）；
+   **唯一放大项是自加的工作集修剪**：上游从不修剪，430 MB 常驻不调页所以 CPU 稳；
+   我们修剪引入 fault-back 尖峰，放宽阈值后聚焦使用又不回收、峰值停 369 MB。
+   平衡方案：恢复上游切页/节点减少后 350ms 回收；修剪只作高水位护栏
+   （阈值 160 MB、节流 15 秒）；UI 每 15 秒周期自检（独立 `periodic_reclaim` 定时器）；
+   首页/代理/规则/日志轮询 2 秒（连接页保持 1 秒速率）；软件渲染阴影模糊封顶 6px
+   （硬件加速保持原设计，经 Motion 全局传标志，勿走 `state.slint` 会循环导入）；
+   去掉 Focused 时整窗失效。设置页约 134 MB 不触发修剪，保 CPU。
+6. **代理页峰值（`20fdd3b6`，最后一版）**：代理页 376 MB 峰值活集排查——
+   数据模型无罪（28 组只是字符串行，折叠组不带节点模型，离页清空）；
+   季节主题图合计约 1 MB 无罪；字形/emoji 缓存是 femtovg 内部 atlas，
+   Slint 1.19 无公开上限 API，无法直接封顶。放大项是图层：代理列表整体入场
+   透明度动画在硬件加速下生成整列表离屏层、28 张组卡片各带模糊阴影纹理、
+   列表下方全宽季节地平线图层。改法：去掉列表整体入场透明度（页面级淡入保留）、
+   组卡片阴影关闭（节点卡片原本就关）、去掉代理页地平线装饰层；
+   周期自检与修剪节流同步 15 秒、阈值 160 MB。
+   若峰值仍冲 300 MB+，下一步是默认分页（每页 8 组）或列表窗口化——
+   使用者点底部「分页显示」即可验证是否卡片实例化量主导。
+
+后续优化注意：修剪与 CPU 是跷跷板，改阈值/频率必须双指标实机验收；
+不要恢复 `animation-tick()` 高频绑定或每帧整窗失效；阴影/透明度图层在
+软件渲染与硬件加速下都是成本项，新增大面积动画先评估离屏层。
 
 ### 4.12 构建 workflow 与修复提交
 
@@ -254,7 +297,7 @@ mihomo 内核为独立进程，普通模式以当前用户运行，TUN 模式由
 | 更新通道 | `crates/client-core/src/update/metadata.rs`、`crates/client-runtime/src/update/discovery.rs` |
 | 设置页 | `crates/client-ui/ui/pages/settings.slint` |
 | 图标/AUMID | exe 图标资源、`crates/client-runtime/src/platform/notification/windows.rs` |
-| 内存修剪 | Windows 回收函数（`SetProcessWorkingSetSize`）、UI 失焦/遮挡触发 |
+| CPU/内存 | `crates/client-runtime/src/platform/memory.rs`（修剪护栏）、`apps/desktop-ui/src/process.rs`（paint_key/回收触发/周期自检）、`crates/client-ui/ui/components/motion.slint`（动画步进） |
 | 构建 | `.github/workflows/build-windows.yml`、`scripts/prepare-resources.py` |
 
 改共享接口时注意：desktop-protocol 版本、移动端（Android/iOS）调用者、
@@ -276,6 +319,9 @@ mihomo 内核为独立进程，普通模式以当前用户运行，TUN 模式由
   相对内核运行目录解析，不在模板目录。
 - 版本字符串仍为上游 `0.7.7-dev.11.direct-latency`，未改 fork 版本号。
 - GUI 行为只能在 Windows 实机验收；云端构建只保证编译与 core/runtime 测试。
+- UI 开窗 CPU/内存高于一般软件是软件渲染 + 每秒帧的固有成本（§4.11）；
+  字形缓存无上限 API，代理页显示全部组时峰值仍可达一两百 MB，分页显示可降。
+  硬件加速（设置→外观，femtovg）可试开，失败自动回退软件渲染，开窗额外占内存/显存。
 
 ## 7. 跟进上游 rebase 策略
 
@@ -306,6 +352,8 @@ mihomo 内核为独立进程，普通模式以当前用户运行，TUN 模式由
    系统代理模式下网页与测速正常（重点回归）。
 8. 内核：切换 mihomo 版本成功（弹一次 UAC），不回滚、不长时间卡 UI。
 9. 设置：无帮助块，更新区只有当前版本/查看 Release/Geo，链接指向本 fork。
-10. 内存：翻代理页后点走窗口数秒，UI 工作集明显回落；刚启动四五十 MB 量级。
+10. CPU/内存：静默约 0.5% / 59 MB；代理页停一分钟峰值明显低于 376 MB 且十几秒回落；
+    设置页/首页 CPU 不差于上游约 8% 量级；关窗到托盘 UI 进程消失属正常。
+    触发 toast/切内核时 CPU 不再两位数；进度动画略步进属预期。
 11. 数据：配置/订阅/节点选择在 `data\` 内，整目录可拷贝到另一台 Windows 机器使用
     （TUN 服务需在新机重新注册，见使用手册）。
