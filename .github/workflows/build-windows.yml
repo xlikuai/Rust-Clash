@@ -23,12 +23,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Renormalize line endings to LF (build_inputs hash check)
-        shell: pwsh
-        run: |
-          git config core.autocrlf false
-          git rm --cached -r . -q
-          git reset --hard -q
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.15'
@@ -40,10 +34,6 @@ jobs:
         with:
           key: windows-portable-${{ hashFiles('Cargo.lock') }}
           cache-bin: false
-      - name: Freeze build inputs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python scripts/build_inputs.py resolve
       - name: Build desktop (no CLI)
         run: cargo build -p clash-of-rust -p clash-desktop-ui --release --locked --bins
       - name: Test core and runtime
