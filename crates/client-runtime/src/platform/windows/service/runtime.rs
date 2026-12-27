@@ -189,7 +189,85 @@ pub fn snapshot(pipe: HANDLE, request: &Request) -> Result<Snapshot> {
     })
 }
 
+/// Remove a snapshot directory, retrying briefly: antivirus scans and a
+/// just-killed core can hold files open for a moment after TUN stops.
+fn remove_dir_all_retry(path: &Path, attempts: u32) -> std::io::Result<()> {
+    let mut delay = std::time::Duration::from_millis(100);
+    let mut last = None;
+    for attempt in 0..attempts.max(1) {
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => last = Some(error),
+        }
+        if attempt + 1 < attempts {
+            std::thread::sleep(delay);
+            delay *= 2;
+        }
+    }
+    Err(last.expect("at least one attempt"))
+}
+
+/// Snapshot directories are `core-<random suffix>` from `tempfile`.
+fn is_snapshot_name(name: &str) -> bool {
+    name.strip_prefix("core-").is_some_and(|suffix| {
+        !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
+/// Delete stale `core-*` snapshots under `root`. The caller must hold the
+/// service core mutex (see `lease`), so no snapshot here can be active:
+/// the previous lease has ended and its core is stopped. Failures are
+/// recorded and left for the next sweep instead of failing the lease.
+fn sweep_stale_snapshots_in(root: &Path) {
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            eprintln!("无法枚举 TUN 快照目录 {}：{error}", root.display());
+            return;
+        }
+    };
+    for entry in entries.flatten() {
+        if !entry.file_name().to_str().is_some_and(is_snapshot_name) {
+            continue;
+        }
+        let path = entry.path();
+        // Never follow links: only plain directories are snapshots.
+        let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !metadata.is_dir() || metadata.file_attributes() & 0x400 != 0 {
+            continue;
+        }
+        if let Err(error) = remove_dir_all_retry(&path, 3) {
+            eprintln!("清理旧 TUN 快照 {} 失败：{error}", path.display());
+        }
+    }
+}
+
+pub fn sweep_stale_snapshots() {
+    match security::installed_directory() {
+        Ok(root) => sweep_stale_snapshots_in(&root.join("runtime")),
+        Err(error) => eprintln!("无法定位 TUN 快照目录：{error:#}"),
+    }
+}
+
 impl Snapshot {
+    /// Explicitly delete the snapshot with retries instead of relying on
+    /// `TempDir` drop, which silently ignores removal failures.
+    pub fn close(self) {
+        let path = self.directory.path().to_path_buf();
+        if let Err(error) = self.directory.close()
+            && let Err(retry) = remove_dir_all_retry(&path, 4)
+        {
+            eprintln!(
+                "删除 TUN 快照 {} 失败：{error}；重试后仍失败：{retry}",
+                path.display()
+            );
+        }
+    }
+
     pub fn save_cache(&self) -> Result<()> {
         // Geo/config sources remain owned by the GUI. Mutable provider caches
         // and node selections must survive the transition back to a user core.
@@ -446,6 +524,42 @@ mod tests {
         assert!(names.contains(&PathBuf::from("providers/subscription.yaml")));
         assert!(!names.iter().any(|name| host_geo_state(name)));
         assert!(directory.join(".geo-download-old/rejected.exe").exists());
+    }
+
+    #[test]
+    fn sweep_removes_only_stale_core_snapshot_directories() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        for stale in ["core-BKyt55", "core-XXXX"] {
+            fixture(root, &format!("{stale}/GeoIP.dat"), b"stale");
+            fixture(root, &format!("{stale}/providers/cache.yaml"), b"stale");
+        }
+        // Anything that is not a plain `core-<suffix>` directory stays.
+        fixture(root, "other/GeoIP.dat", b"keep");
+        fixture(root, "core-/GeoIP.dat", b"keep");
+        fixture(root, "core-has-dash/GeoIP.dat", b"keep");
+        fixture(root, "sync-core-abc123/GeoIP.dat", b"keep");
+        std::fs::write(root.join("core-file"), b"keep").unwrap();
+        sweep_stale_snapshots_in(root);
+        assert!(!root.join("core-BKyt55").exists());
+        assert!(!root.join("core-XXXX").exists());
+        for kept in ["other", "core-", "core-has-dash", "sync-core-abc123"] {
+            assert!(root.join(kept).join("GeoIP.dat").exists(), "{kept}");
+        }
+        assert!(root.join("core-file").is_file());
+        // A missing runtime directory is not an error.
+        sweep_stale_snapshots_in(&root.join("missing"));
+    }
+
+    #[test]
+    fn snapshot_name_and_removal_retry_are_conservative() {
+        assert!(is_snapshot_name("core-abc123"));
+        assert!(!is_snapshot_name("core-"));
+        assert!(!is_snapshot_name("core-has-dash"));
+        assert!(!is_snapshot_name("sync-core-abc123"));
+        assert!(!is_snapshot_name("runtime"));
+        // Already-gone directories count as removed.
+        remove_dir_all_retry(Path::new("core-definitely-missing"), 3).unwrap();
     }
 
     #[test]

@@ -246,8 +246,18 @@ fn lease(pipe: &mut pipe::Pipe) -> Result<()> {
     );
     let request: Request = pipe.read(Duration::from_secs(5))?;
     ensure!(request.protocol == 1, "网络助手协议不兼容，请修复安装");
+    // The caller in `serve` holds the core mutex for the whole lease, so
+    // any `core-*` directory left by a crashed/killed service or a failed
+    // removal is stale here and cannot be an active snapshot.
+    runtime::sweep_stale_snapshots();
     let snapshot = runtime::snapshot(pipe.0.raw(), &request)?;
-    let mut core = runtime::Core::start(&snapshot)?;
+    let mut core = match runtime::Core::start(&snapshot) {
+        Ok(core) => core,
+        Err(error) => {
+            snapshot.close();
+            return Err(error);
+        }
+    };
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);
     let out = core.stdout.take().unwrap();
     let error = core.stderr.take().unwrap();
@@ -282,6 +292,7 @@ fn lease(pipe: &mut pipe::Pipe) -> Result<()> {
     let _ = errors.join();
     // Restore provider caches as the original user, even after bridge loss.
     let cache = snapshot.save_cache();
+    snapshot.close();
     result.and(cache)
 }
 
