@@ -1001,6 +1001,20 @@ impl Api {
     pub async fn reload(&self, payload: &str) -> Result<()> {
         self.reload_config(payload, true).await
     }
+    /// Force one provider to refetch instead of serving its cached file.
+    /// A config reload alone keeps provider caches whose interval has not
+    /// expired, so groups fed by `use:` would keep stale nodes after a
+    /// subscription update. `kind` is "proxies" or "rules".
+    pub async fn update_provider(&self, kind: &str, name: &str) -> Result<()> {
+        Self::checked(
+            self.request(Method::PUT, self.url(&["providers", kind, name])?)
+                .timeout(Duration::from_secs(15))
+                .send()
+                .await?,
+        )
+        .await?;
+        Ok(())
+    }
     async fn reload_config(&self, payload: &str, force: bool) -> Result<()> {
         #[derive(Serialize)]
         struct Payload<'a> {

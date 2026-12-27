@@ -163,6 +163,7 @@ pub(super) async fn execute(
     let profile_edit = matches!(&action, Action::EditProfile(..));
     let profile_import = matches!(&action, Action::Import(..));
     let updating_profile = matches!(&action, Action::UpdateProfile(_));
+    let activating_profile = matches!(&action, Action::Activate(_));
     let selected_node = match &action {
         Action::Select(_, node) => Some(node.clone()),
         _ => None,
@@ -606,8 +607,16 @@ pub(super) async fn execute(
     });
     let mut notice = result.map_err(|e| format!("{e:#}"));
     // The editor uses the original YAML, not the lossy core rule API. Avoid
-    // retaining a second complete rule list on this page.
-    let poll_scope = if scope == Scope::Rules {
+    // retaining a second complete rule list on this page. A subscription
+    // update/import/activation replaces the proxy groups, so its reply
+    // must carry a fresh proxies snapshot even from the subscriptions
+    // page; otherwise the proxy page keeps showing the previous groups
+    // until some unrelated refresh happens to fetch them.
+    let groups_changed =
+        (updating_profile || profile_import || activating_profile) && notice.is_ok();
+    let poll_scope = if groups_changed {
+        Scope::Proxies
+    } else if scope == Scope::Rules {
         Scope::Other
     } else {
         scope
@@ -657,7 +666,7 @@ pub(super) async fn execute(
         profile_updated,
         selected_node: notice.is_ok().then_some(selected_node).flatten(),
         tray_nodes,
-        scope,
+        scope: poll_scope,
         start_requested,
         recovery_failed,
         settings: engine.settings.clone(),

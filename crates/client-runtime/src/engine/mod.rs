@@ -1872,7 +1872,11 @@ impl Engine {
         let id = existing.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let path = self.store.profile_path(&id)?;
         let payload = self.profile_payload(&raw, &self.settings, &id)?;
-        let active = self.settings.active_profile.as_ref() == Some(&id);
+        // A profile imported while none is active becomes the active one
+        // below, so it must take the active path (runtime config + reload)
+        // instead of only updating the stored YAML copy.
+        let active = self.settings.active_profile.as_ref() == Some(&id)
+            || self.settings.active_profile.is_none();
         let profile = Profile {
             builtin: false,
             id: id.clone(),
@@ -1915,6 +1919,62 @@ impl Engine {
         Ok(())
     }
 
+    /// Provider names declared by a runtime payload, as (kind, name) pairs
+    /// for the controller's provider update endpoint.
+    fn payload_providers(payload: &str) -> Vec<(&'static str, String)> {
+        let Ok(value) = yaml_serde::from_str::<yaml_serde::Value>(payload) else {
+            return Vec::new();
+        };
+        let mut providers = Vec::new();
+        for (key, kind) in [("proxy-providers", "proxies"), ("rule-providers", "rules")] {
+            if let Some(map) = value[key].as_mapping() {
+                for name in map.keys().filter_map(|name| name.as_str()) {
+                    providers.push((kind, name.to_owned()));
+                }
+            }
+        }
+        providers
+    }
+
+    async fn refresh_providers(&self, payload: &str) {
+        for (kind, name) in Self::payload_providers(payload) {
+            if let Err(error) = self.api.update_provider(kind, &name).await {
+                append(
+                    &self.logs,
+                    format!("[客户端] provider {name} 刷新失败，保留缓存：{error:#}"),
+                );
+            }
+        }
+    }
+
+    /// The reload is only done once the core actually serves the new
+    /// proxy groups; otherwise roll back instead of leaving the UI on
+    /// stale groups with a success notice.
+    async fn verify_groups_applied(&self, payload: &str) -> Result<()> {
+        let value: yaml_serde::Value = yaml_serde::from_str(payload)?;
+        let Some(groups) = value["proxy-groups"].as_sequence() else {
+            return Ok(());
+        };
+        let expected: Vec<&str> = groups
+            .iter()
+            .filter_map(|group| group["name"].as_str())
+            .collect();
+        if expected.is_empty() {
+            return Ok(());
+        }
+        let proxies: Proxies = self.api.get("proxies").await?;
+        let missing: Vec<&str> = expected
+            .into_iter()
+            .filter(|name| !proxies.proxies.contains_key(*name))
+            .collect();
+        ensure!(
+            missing.is_empty(),
+            "内核重载后代理组未生效：{}",
+            missing.join("、")
+        );
+        Ok(())
+    }
+
     async fn commit_profile(
         &self,
         transaction: crate::profile_transaction::Transaction,
@@ -1952,6 +2012,13 @@ impl Engine {
         } else {
             self.validate_candidate(payload, &self.store.runtime(), private)
                 .await?;
+            if active {
+                // Keep the runtime config in step even while the core is
+                // stopped: paths that later read it back (network refresh,
+                // TUN snapshot) must not resurrect the previous groups.
+                let path = self.store.runtime().join("config.yaml");
+                transaction.stage(&path, payload.as_bytes())?;
+            }
             (None, None)
         };
         if let Some(change) = override_change {
@@ -1973,6 +2040,15 @@ impl Engine {
                     .await
                     .map_err(|error| (ApplyStage::Reload, error))?;
                 self.healthy()
+                    .await
+                    .map_err(|error| (ApplyStage::HealthCheck, error))?;
+                // A reload keeps provider caches whose interval has not
+                // expired; without a forced refetch, groups fed by `use:`
+                // keep stale nodes and the update looks like only the YAML
+                // file changed. Best effort: a provider that cannot be
+                // fetched keeps its cache instead of failing the update.
+                self.refresh_providers(next).await;
+                self.verify_groups_applied(next)
                     .await
                     .map_err(|error| (ApplyStage::HealthCheck, error))?;
             }
@@ -4078,6 +4154,20 @@ mod memory_tests {
             );
         }
         server.await.unwrap();
+    }
+
+    #[test]
+    fn payload_providers_lists_proxy_and_rule_providers_for_refresh() {
+        let payload = "proxy-providers:\n  feed: {type: http, url: 'https://example.invalid/nodes.yaml'}\nrule-providers:\n  cn: {type: http, behavior: domain, url: 'https://example.invalid/cn.yaml'}\nproxy-groups: [{name: Main, type: select, use: [feed]}]\n";
+        assert_eq!(
+            Engine::payload_providers(payload),
+            vec![
+                ("proxies", "feed".to_owned()),
+                ("rules", "cn".to_owned())
+            ]
+        );
+        assert!(Engine::payload_providers("proxies: []\n").is_empty());
+        assert!(Engine::payload_providers("not: [valid").is_empty());
     }
 
     #[test]
