@@ -939,6 +939,10 @@ impl Engine {
                 if !startup_config_ready(&config, self.settings.mixed_port) {
                     bail!("内核代理端口或 TUN 配置仍在初始化");
                 }
+                probe = "mixed_listener";
+                tokio::net::TcpStream::connect(("127.0.0.1", self.settings.mixed_port))
+                    .await
+                    .context("内核代理端口仍在初始化")?;
                 if needs_direct_listener(&self.settings) {
                     probe = "direct_listener";
                     tokio::net::TcpStream::connect((
@@ -968,6 +972,7 @@ impl Engine {
         let reason = match failed_probe {
             "configs" => "内核启动超时，无法读取运行配置",
             "runtime_configuration" => "内核启动超时，代理端口或 TUN 配置未就绪",
+            "mixed_listener" => "内核启动超时，代理端口未监听",
             "direct_listener" => "内核启动超时，直连下载端口未就绪",
             _ => "内核启动超时，控制接口未就绪",
         };
@@ -1060,11 +1065,13 @@ impl Engine {
         self.protection_guard = None;
         #[cfg(target_os = "macos")]
         self.mac_protection_dns(false).await?;
-        // On Windows the privileged lease ends by stopping the core, which
-        // tears the adapter down itself; patching TUN off first only adds
-        // a long controller wait before the same teardown.
+        // Patch TUN off while the core is alive so mihomo itself tears
+        // down routes, DNS hijack and firewall rules. The Windows service
+        // stop hard-kills the core (TerminateJobObject); skipping this
+        // left host network state behind that poisoned the ordinary
+        // core's outbound traffic after leaving TUN (system proxy and
+        // node delay tests both dead while the controller looked fine).
         if self.running()
-            && !self.windows_tun
             && let Ok(config) = self.api.get::<Value>("configs").await
             && config["tun"]["enable"].as_bool() == Some(true)
         {
@@ -3730,7 +3737,7 @@ impl crate::proxy::Backend for Engine {
         Ok(config["tun"]["enable"].as_bool().unwrap_or(false))
     }
     fn system_enabled(&self) -> Result<bool> {
-        platform::is_owned(&self.journal())
+        platform::is_owned_at_port(&self.journal(), self.settings.mixed_port)
     }
     async fn set_tun(&self, enabled: bool) -> Result<()> {
         self.set_tun_state(enabled).await
