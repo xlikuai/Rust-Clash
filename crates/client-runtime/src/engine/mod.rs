@@ -808,9 +808,16 @@ impl Engine {
             .active_profile
             .as_ref()
             .context("请先导入并选择一个订阅配置")?;
-        let raw = read_profile(&self.store.profile_path(id)?)?;
+        let profile_path = self.store.profile_path(id)?;
+        let raw = read_profile(&profile_path)?;
         let payload = self.profile_payload(&raw, &self.settings, id)?;
         drop(raw);
+        // Provider caches older than the stored profile copy predate the
+        // last subscription update; mihomo would serve them until their
+        // interval expires, so restarting kept showing the old nodes.
+        if let Ok(modified) = std::fs::metadata(&profile_path).and_then(|m| m.modified()) {
+            self.purge_provider_caches(&payload, Some(modified), "缓存早于订阅更新");
+        }
         trace.stage("validate_config");
         if std::mem::take(&mut self.skip_validate_once) {
             append(&self.logs, "[客户端] 配置已由目标内核校验，跳过重复校验");
@@ -1936,6 +1943,99 @@ impl Engine {
         providers
     }
 
+    /// Cache files of http providers declared by a payload, relative to
+    /// the runtime directory. Mihomo serves these files until the
+    /// provider interval expires, across reloads and restarts, so a
+    /// subscription update that only reloads keeps showing the previous
+    /// nodes (and a forced PUT refresh that fails keeps them too).
+    /// File/inline providers are sources, not caches, and are excluded.
+    fn provider_cache_files(payload: &str) -> Vec<std::path::PathBuf> {
+        let Ok(value) = yaml_serde::from_str::<yaml_serde::Value>(payload) else {
+            return Vec::new();
+        };
+        let mut files = Vec::new();
+        for key in ["proxy-providers", "rule-providers"] {
+            let Some(map) = value[key].as_mapping() else {
+                continue;
+            };
+            for (name, provider) in map {
+                let (Some(name), Some(provider)) = (name.as_str(), provider.as_mapping())
+                else {
+                    continue;
+                };
+                if provider["type"].as_str() != Some("http") {
+                    continue;
+                }
+                match provider["path"].as_str() {
+                    Some(path) => files.push(std::path::PathBuf::from(path)),
+                    None => {
+                        // Mihomo's default cache locations when the
+                        // subscription does not pin a path.
+                        for dir in ["providers", key] {
+                            files.push(
+                                std::path::PathBuf::from(dir).join(format!("{name}.yaml")),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        files
+    }
+
+    /// Delete http provider caches so the core must refetch them.
+    /// `older_than` limits deletion to caches predating that instant
+    /// (core start: only caches older than the stored profile copy are
+    /// stale); `None` deletes unconditionally (subscription update).
+    /// Paths escaping the runtime directory are never touched.
+    fn purge_provider_caches(
+        &self,
+        payload: &str,
+        older_than: Option<SystemTime>,
+        reason: &str,
+    ) {
+        let runtime = self.store.runtime();
+        for relative in Self::provider_cache_files(payload) {
+            if relative.is_absolute()
+                || relative
+                    .components()
+                    .any(|c| {
+                        !matches!(
+                            c,
+                            std::path::Component::Normal(_) | std::path::Component::CurDir
+                        )
+                    })
+            {
+                continue;
+            }
+            let path = runtime.join(&relative);
+            let Ok(metadata) = std::fs::metadata(&path) else {
+                continue;
+            };
+            if let Some(limit) = older_than {
+                if metadata.modified().map_or(false, |mtime| mtime >= limit) {
+                    continue;
+                }
+            }
+            match std::fs::remove_file(&path) {
+                Ok(()) => append(
+                    &self.logs,
+                    format!(
+                        "[客户端] 已清理 provider 缓存 {}（{reason}），将重新拉取",
+                        relative.display()
+                    ),
+                ),
+                Err(error) => append(
+                    &self.logs,
+                    format!(
+                        "[客户端] provider 缓存 {} 清理失败，节点可能仍是旧的：{error}",
+                        relative.display()
+                    ),
+                ),
+            }
+        }
+    }
+
     /// Force-refresh every declared provider in parallel. Serial refresh
     /// stacked each provider's fetch (up to the 15s timeout) onto the
     /// subscription update, which read as the UI hanging for minutes
@@ -1953,21 +2053,23 @@ impl Engine {
             tasks.spawn(async move {
                 let started = Instant::now();
                 let result = api.update_provider(kind, &name).await;
-                (name, started.elapsed(), result)
+                (kind, name, started.elapsed(), result)
             });
         }
         let mut failures = 0;
         while let Some(joined) = tasks.join_next().await {
             match joined {
-                Ok((name, elapsed, Ok(()))) => append(
+                Ok((_, name, elapsed, Ok(()))) => append(
                     &self.logs,
                     format!(
                         "[客户端] provider {name} 已刷新（{}ms）",
                         elapsed.as_millis()
                     ),
                 ),
-                Ok((name, elapsed, Err(error))) => {
-                    failures += 1;
+                Ok((kind, name, elapsed, Err(error))) => {
+                    if kind == "proxies" {
+                        failures += 1;
+                    }
                     append(
                         &self.logs,
                         format!(
@@ -2096,6 +2198,7 @@ impl Engine {
                 // TUN snapshot) must not resurrect the previous groups.
                 let path = self.store.runtime().join("config.yaml");
                 transaction.stage(&path, payload.as_bytes())?;
+                self.purge_provider_caches(payload, None, "订阅更新");
             }
             (None, None)
         };
@@ -2113,6 +2216,10 @@ impl Engine {
                     "profile_update",
                     json!({"active":active}),
                 );
+                // Drop http provider caches before reloading so the
+                // core refetches instead of serving nodes from before
+                // this update until their interval expires.
+                self.purge_provider_caches(next, None, "订阅更新");
                 let started = Instant::now();
                 self.api
                     .reload(next)
@@ -2134,7 +2241,12 @@ impl Engine {
                 // file changed. Best effort: a provider that cannot be
                 // fetched keeps its cache instead of failing the update,
                 // but the failure is logged per provider above.
-                let _ = self.refresh_providers(next).await;
+                let provider_failures = self.refresh_providers(next).await;
+                ensure!(
+                    provider_failures == 0,
+                    "{provider_failures} 个 proxy provider 刷新失败，组内节点仍是旧缓存，详见日志"
+                )
+                .map_err(|error| (ApplyStage::HealthCheck, error))?;
                 let started = Instant::now();
                 self.verify_groups_applied(next)
                     .await
@@ -4263,6 +4375,21 @@ mod memory_tests {
         );
         assert!(Engine::payload_providers("proxies: []\n").is_empty());
         assert!(Engine::payload_providers("not: [valid").is_empty());
+    }
+
+    #[test]
+    fn provider_cache_files_only_cover_http_caches() {
+        let payload = "proxy-providers:\n  feed: {type: http, url: 'https://example.invalid/n.yaml', path: ./providers/feed.yaml}\n  bare: {type: http, url: 'https://example.invalid/b.yaml'}\n  local: {type: file, path: ./providers/local.yaml}\n  inline: {type: inline, payload: []}\nrule-providers:\n  cn: {type: http, behavior: domain, url: 'https://example.invalid/cn.yaml', path: rules/cn.yaml}\n";
+        assert_eq!(
+            Engine::provider_cache_files(payload),
+            vec![
+                std::path::PathBuf::from("./providers/feed.yaml"),
+                std::path::PathBuf::from("providers/bare.yaml"),
+                std::path::PathBuf::from("proxy-providers/bare.yaml"),
+                std::path::PathBuf::from("rules/cn.yaml"),
+            ]
+        );
+        assert!(Engine::provider_cache_files("proxies: []\n").is_empty());
     }
 
     #[test]
