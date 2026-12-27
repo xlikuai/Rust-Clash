@@ -1661,6 +1661,28 @@ fn connection_detail_exposes_all_fields_and_copies_the_same_values() {
 }
 
 #[test]
+fn closed_connection_detail_opens_from_retained_sample_without_close_action() {
+    ui_testing::initialize(950, 700);
+    let mut app = fixture(Page::Connections);
+    let previous = app.snapshot.connections.connections.clone();
+    app.snapshot.connections.connections.retain(|c| c.id.as_ref() != "1");
+    app.closed_connections.observe(
+        &previous,
+        &app.snapshot.connections.connections.clone(),
+        std::time::Instant::now(),
+    );
+    let window = AppWindow::new().unwrap();
+    let data = window.global::<UiData>();
+    let mut models = ViewModels::default();
+    models.attach(&data);
+    let _ = app.ui_intent(Intent::ConnectionDetail, "1", "");
+    app.present_slint(&data, &mut models);
+    assert!(data.get_connection_details().row_count() > 0);
+    assert!(data.get_connection_detail_closed());
+    assert!(data.get_modal_copy().contains("one.test"));
+}
+
+#[test]
 fn english_connection_detail_actions_fit_a_scaled_window() {
     ui_testing::initialize(800, 450);
     let mut app = fixture(Page::Connections);

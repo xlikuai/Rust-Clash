@@ -1560,6 +1560,7 @@ impl App {
         data.set_modal_error("".into());
         data.set_modal_copy("".into());
         data.set_connection_selected_id("".into());
+        data.set_connection_detail_closed(false);
         data.set_modal_country("".into());
         data.set_modal_flagged(false);
         data.set_modal_flag(String::new().into());
@@ -1690,12 +1691,22 @@ impl App {
             kind = 10;
             data.set_connection_selected_id(id.as_str().into());
             data.set_modal_title(messages::connection_details_title(language).into());
-            let connection = self
+            let active = self
                 .snapshot
                 .connections
                 .connections
                 .iter()
                 .find(|connection| connection.id.as_ref() == id);
+            // Closed rows open the same detail panel from the retained
+            // last sample; only the close action is unavailable.
+            let closed = active.is_none().then(|| {
+                self.closed_connections
+                    .recent(std::time::Instant::now())
+                    .find(|entry| entry.connection.id.as_ref() == id)
+                    .map(|entry| &entry.connection)
+            }).flatten();
+            data.set_connection_detail_closed(closed.is_some());
+            let connection = active.or(closed);
             let rows = connection.map_or_else(Vec::new, |connection| {
                 let resolved = self.connection_lookup.addresses(connection);
                 connection_details(connection, resolved, language)

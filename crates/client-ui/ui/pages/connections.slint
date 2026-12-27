@@ -156,7 +156,7 @@ export component ConnectionsPage inherits PageSurface {
                 chosen(index) => { UiActions.dispatch(Intent.connection-tab, "" + index, ""); }
             }
             Field { placeholder: @tr("搜索域名、IP、规则或代理链"); focus-id: "page-search"; text <=> UiData.query; edited(value) => { UiActions.dispatch(Intent.query, value, ""); } }
-            Caption { text: root.closed ? @tr("{} 条已关闭（近 30 秒）", UiData.closed-connection-count) : @tr("{} 条活跃连接", UiData.connection-count); horizontal-stretch: 0; }
+            Caption { text: root.closed ? @tr("{} 条已关闭（近 3 分钟）", UiData.closed-connection-count) : @tr("{} 条活跃连接", UiData.connection-count); horizontal-stretch: 0; }
             if root.closed: ActionButton { text: @tr("清空"); quiet: true; compact: true; horizontal-stretch: 0; enabled: UiData.closed-connection-count != "0"; clicked => { UiActions.dispatch(Intent.clear-closed-connections, "", ""); } }
         }
         Panel {
@@ -194,8 +194,7 @@ export component ConnectionsPage inherits PageSurface {
                         background: UiData.connection-selected-id == connection.id || row-area.pressed ? Theme.accent-wash : row-area.has-hover ? Theme.inset : Theme.surface;
                         animate background { duration: Motion.fast; enabled: Motion.active; }
                         Rectangle { y: parent.height - 1px; height: 1px; width: parent.width; background: Theme.subtle-line; }
-                        // Closed rows have no detail view in this version.
-                        row-area := TouchArea { enabled: !root.closed; mouse-cursor: root.closed ? default : pointer; clicked => { UiActions.dispatch(Intent.connection-detail, connection.id, ""); } }
+                        row-area := TouchArea { mouse-cursor: pointer; clicked => { UiActions.dispatch(Intent.connection-detail, connection.id, ""); } }
                         HorizontalLayout { cross-axis-alignment: center; padding-left: 12px; padding-right: 12px; spacing: 12px;
                             VerticalLayout { width: root.host-column; spacing: 4px; Label { text: connection.host; } Caption { text: connection.detail; } }
                             VerticalLayout { width: root.rule-column; spacing: 4px; Caption { text: connection.route; } Caption { text: connection.rule; color: Theme.muted; } }
@@ -217,7 +216,7 @@ export component ConnectionsPage inherits PageSurface {
                         }
                     }
                     if UiData.connections.length == 0: Caption {
-                        text: root.closed && UiData.query == "" ? @tr("近 30 秒没有已关闭的连接") : @tr("没有匹配的连接"); height: 64px; horizontal-alignment: center;
+                        text: root.closed && UiData.query == "" ? @tr("近 3 分钟没有已关闭的连接") : @tr("没有匹配的连接"); height: 64px; horizontal-alignment: center;
                     }
                     Rectangle {
                         height: 0px;

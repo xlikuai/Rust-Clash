@@ -1298,14 +1298,14 @@ msgstr "Active"
 msgid "已关闭"
 msgstr "Closed"
 
-msgid "{} 条已关闭（近 30 秒）"
-msgstr "{} closed in the last 30 seconds"
+msgid "{} 条已关闭（近 3 分钟）"
+msgstr "{} closed in the last 3 minutes"
 
 msgid "关闭时间"
 msgstr "Closed at"
 
-msgid "近 30 秒没有已关闭的连接"
-msgstr "No connections closed in the last 30 seconds"
+msgid "近 3 分钟没有已关闭的连接"
+msgstr "No connections closed in the last 3 minutes"
 
 msgid "硬件加速"
 msgstr "Hardware acceleration"

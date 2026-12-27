@@ -168,7 +168,7 @@ pub fn sample_rates(current: &mut [Connection], previous: &[Connection], elapsed
 /// visible as closed. Retention is in-memory only and sampling happens
 /// solely while the connections page is open, so the background keeps
 /// pulling statistics without retaining connection metadata.
-pub const CLOSED_RETENTION: Duration = Duration::from_secs(30);
+pub const CLOSED_RETENTION: Duration = Duration::from_secs(180);
 /// Bound the buffer against pathological churn inside the retention
 /// window; the oldest entries are dropped first.
 const CLOSED_LIMIT: usize = 4096;
