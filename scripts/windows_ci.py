@@ -465,7 +465,7 @@ def _verify_installed_package(package, binary, root, installed, smoke):
         for name in ('LICENSE', 'SOURCE.md'):
             assert (installed/'resources/ip-check'/name).read_bytes() == (ROOT/'resources/ip-check'/name).read_bytes()
         assert (installed/'clash-tun-launcher.exe').is_file()
-        run(['sc.exe', 'query', 'ClashOfRust.Network'])
+        run(['sc.exe', 'query', 'RustClash.Network'])
         user_file = installed/'unrelated-user-file.txt'
         user_file.write_text('Preserve this unrelated file', encoding='utf-8')
         if extended_tests() or desktop_ui_tests():
@@ -497,7 +497,7 @@ def _verify_installed_package(package, binary, root, installed, smoke):
     assert not (installed/'clash-desktop-ui.exe').exists()
     assert not (installed/'clash-tun-launcher.exe').exists()
     assert machine_path() == (before, path_kind)
-    assert subprocess.run(['sc.exe', 'query', 'ClashOfRust.Network'], capture_output=True).returncode == 1060
+    assert subprocess.run(['sc.exe', 'query', 'RustClash.Network'], capture_output=True).returncode == 1060
     assert user_file.is_file()
     try:
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY):

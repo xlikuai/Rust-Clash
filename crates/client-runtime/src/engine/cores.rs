@@ -240,6 +240,10 @@ impl Engine {
             return Ok(());
         }
         let (old, new) = (before.version().to_owned(), next.version().to_owned());
+        append(
+            &self.logs,
+            format!("[客户端] 正在校验 Mihomo {new} 并验证当前配置…"),
+        );
         self.check_core(&next)
             .await
             .with_context(|| format!("Mihomo {new} 无法使用，已保留 {old}"))?;
@@ -252,15 +256,31 @@ impl Engine {
         let tun = mihomo && self.settings.proxy_mode == ProxyMode::Tun
             || previous.as_ref().is_some_and(|state| state.tun);
         // Consent comes first: a cancelled prompt leaves everything as it was.
+        if tun {
+            append(
+                &self.logs,
+                "[客户端] 正在同步 TUN 受保护内核（需管理员授权）…".into(),
+            );
+        }
         let replaced = tun && self.authorize_running(next, previous.as_ref()).await?;
         let saved = mihomo_core::selection(&root);
         mihomo_core::save_selection(&root, &selection)?;
+        if previous.is_some() {
+            append(
+                &self.logs,
+                format!("[客户端] 正在以 Mihomo {new} 重启内核…"),
+            );
+            // check_core already validated this configuration with the new
+            // core; the restart must not pay for `mihomo -t` a second time.
+            self.skip_validate_once = true;
+        }
         if let Some(previous) = previous
             && let Err(error) = self.restart_core(&previous, tun, replaced).await
         {
             let rollback = async {
                 mihomo_core::save_selection(&root, &saved)?;
                 let replaced = tun && Self::authorize_core(before).await?;
+                self.skip_validate_once = true;
                 self.restart_core(&previous, tun, replaced).await
             }
             .await;

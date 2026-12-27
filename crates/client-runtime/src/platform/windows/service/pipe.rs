@@ -18,7 +18,7 @@ use windows_sys::Win32::{
     },
 };
 
-pub const NAME: &str = r"\\.\pipe\ClashOfRust.Network.v1";
+pub const NAME: &str = r"\\.\pipe\RustClash.Network.v1";
 const LIMIT: usize = 64 * 1024;
 pub struct Pipe(pub Handle, Vec<u8>);
 impl Pipe {

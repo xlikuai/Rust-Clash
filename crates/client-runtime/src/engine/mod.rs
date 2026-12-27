@@ -270,6 +270,10 @@ pub struct Engine {
     remote_running: bool,
     pub(crate) control_server: Option<crate::control::Server>,
     external_logs_until: Option<Instant>,
+    /// The next start reuses a configuration the incoming core already
+    /// validated (core switch / TUN demote-promote restart); running
+    /// `mihomo -t` again reloads Geo data and dominates switch latency.
+    skip_validate_once: bool,
     pub(crate) view_revision: u64,
     network_monitor: crate::control::network::Monitor,
 }
@@ -443,6 +447,7 @@ impl Engine {
             remote_running: false,
             control_server: None,
             external_logs_until: None,
+            skip_validate_once: false,
             view_revision: 0,
             network_monitor: Default::default(),
         })
@@ -807,7 +812,11 @@ impl Engine {
         let payload = self.profile_payload(&raw, &self.settings, id)?;
         drop(raw);
         trace.stage("validate_config");
-        self.validate(&payload).await?;
+        if std::mem::take(&mut self.skip_validate_once) {
+            append(&self.logs, "[客户端] 配置已由目标内核校验，跳过重复校验");
+        } else {
+            self.validate(&payload).await?;
+        }
         trace.stage("write_config");
         let path = self.store.runtime().join("config.yaml");
         atomic_write(&path, payload.as_bytes())?;
@@ -3010,6 +3019,7 @@ impl Engine {
         }
         self.ensure_windows_service(interactive).await?;
         self.stop().await?;
+        self.skip_validate_once = true;
         self.windows_tun = true;
         if let Err(error) = self.resume(&previous).await {
             self.stop_process().await?;
@@ -3046,6 +3056,7 @@ impl Engine {
             ..previous.clone()
         };
         self.stop().await?;
+        self.skip_validate_once = true;
         self.windows_tun = false;
         self.windows_tun_demoted = true;
         if let Err(error) = self.resume(&ordinary).await {

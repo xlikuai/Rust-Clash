@@ -160,13 +160,37 @@ pub fn snapshot(pipe: HANDLE, request: &Request) -> Result<Snapshot> {
     let mut files = Vec::new();
     collect(&original, Path::new(""), &mut files, &mut 0, &mut 0)?;
     drop(impersonation);
-    for (relative, source, size) in files {
-        let destination = directory.path().join(relative);
-        std::fs::create_dir_all(destination.parent().context("运行文件路径无效")?)?;
-        let mut destination = File::create(destination)?;
-        let count = std::io::copy(&mut source.take(size + 1), &mut destination)?;
-        ensure!(count == size, "复制时内核数据发生变化，请重试");
-    }
+    // Geo databases dominate the snapshot (~37 MiB). Copying files in
+    // parallel keeps antivirus/disk latency from serializing every TUN
+    // entry; contents and limits are unchanged.
+    let root = directory.path().to_path_buf();
+    let mut queue = files.into_iter();
+    std::thread::scope(|scope| -> Result<()> {
+        let mut workers = Vec::new();
+        loop {
+            let batch: Vec<_> = queue.by_ref().take(4).collect();
+            if batch.is_empty() {
+                break;
+            }
+            for (relative, source, size) in batch {
+                let root = &root;
+                workers.push(scope.spawn(move || -> Result<()> {
+                    let destination = root.join(&relative);
+                    std::fs::create_dir_all(
+                        destination.parent().context("运行文件路径无效")?,
+                    )?;
+                    let mut destination = File::create(destination)?;
+                    let count = std::io::copy(&mut source.take(size + 1), &mut destination)?;
+                    ensure!(count == size, "复制时内核数据发生变化，请重试");
+                    Ok(())
+                }));
+            }
+            for worker in workers.drain(..) {
+                worker.join().map_err(|_| anyhow::anyhow!("复制 TUN 快照失败"))??;
+            }
+        }
+        Ok(())
+    })?;
     let config_file = directory.path().join("config.yaml");
     ensure!(
         std::fs::metadata(&config_file)?.len() <= 32 * 1024 * 1024,
@@ -316,18 +340,38 @@ fn restore_cache(original: &Path, files: Vec<(PathBuf, File, u64)>) -> Result<()
 pub fn verify_core(root: &Path) -> Result<File> {
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("core.json"))?)?;
+    let expected = manifest["exe_sha256"]
+        .as_str()
+        .context("内核校验信息缺失")?
+        .to_owned();
     let path = root.join("mihomo.exe");
     let locked = File::options()
         .read(true)
         .share_mode(FILE_SHARE_READ)
         .open(&path)?;
+    // The service verified this exact file (same length and mtime, in an
+    // administrator-only directory, replaced only while the service is
+    // stopped) at startup; hashing 60+ MiB again on every TUN lease only
+    // adds antivirus-bound latency. Any metadata change re-verifies.
+    static VERIFIED: std::sync::Mutex<Option<(PathBuf, u64, Option<std::time::SystemTime>, String)>> =
+        std::sync::Mutex::new(None);
+    let metadata = locked.metadata()?;
+    let identity = (
+        path.clone(),
+        metadata.len(),
+        metadata.modified().ok(),
+        expected.clone(),
+    );
+    if VERIFIED.lock().is_ok_and(|cache| cache.as_ref() == Some(&identity)) {
+        return Ok(locked);
+    }
     ensure!(
-        crate::file_hash::hash_file(&path)?.0
-            == manifest["exe_sha256"]
-                .as_str()
-                .context("内核校验信息缺失")?,
+        crate::file_hash::hash_file(&path)?.0 == expected,
         "Windows 服务内核校验失败，请修复安装"
     );
+    if let Ok(mut cache) = VERIFIED.lock() {
+        *cache = Some(identity);
+    }
     Ok(locked)
 }
 

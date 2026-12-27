@@ -23,7 +23,9 @@ mod pipe;
 mod runtime;
 mod scm;
 mod security;
-const NAME: &str = "ClashOfRust.Network";
+const NAME: &str = "RustClash.Network";
+/// Pre-rename service, stopped and deleted by the install migration.
+const LEGACY_NAME: &str = "ClashOfRust.Network";
 static STOP: AtomicBool = AtomicBool::new(false);
 
 #[derive(Serialize, Deserialize)]
@@ -142,6 +144,7 @@ pub fn installed_directory() -> Result<PathBuf> {
 pub fn ensure_available(source: &Path, interactive: bool) -> Result<()> {
     let installed = installed_directory()?.join("clash-tun-launcher.exe");
     let current = scm::exists()
+        && !scm::legacy_exists()
         && installed.is_file()
         && crate::file_hash::hash_file(source).is_ok_and(|source| {
             crate::file_hash::hash_file(&installed).is_ok_and(|installed| source == installed)

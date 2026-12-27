@@ -130,7 +130,7 @@ def check_installed(binary, bundle, test_case, system, resources, helper, downlo
         from windows_ci import allow_ordinary_user_directory, run_unelevated, wait_unelevated_ready
         # CI tests raw binaries; Publish Release has already installed the
         # package and its service. Only remove the registration we created.
-        query = subprocess.run(['sc.exe', 'query', 'ClashOfRust.Network'], capture_output=True)
+        query = subprocess.run(['sc.exe', 'query', 'RustClash.Network'], capture_output=True)
         own_service = query.returncode == 1060
         if query.returncode not in (0, 1060):
             raise RuntimeError('Cannot inspect Windows network service')

@@ -132,6 +132,11 @@ fn known_folder_path(folder: &windows_sys::core::GUID) -> Result<PathBuf> {
 }
 
 pub fn installed_directory() -> Result<PathBuf> {
+    Ok(program_files()?.join("Rust Clash Network"))
+}
+
+/// Pre-rename protected directory, removed by the install migration.
+pub fn legacy_directory() -> Result<PathBuf> {
     Ok(program_files()?.join("Clash of Rust Network"))
 }
 
@@ -342,7 +347,7 @@ mod tests {
         assert!(program_files.is_absolute());
         assert_eq!(
             installed_directory().unwrap(),
-            program_files.join("Clash of Rust Network")
+            program_files.join("Rust Clash Network")
         );
     }
 }

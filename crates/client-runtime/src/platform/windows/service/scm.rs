@@ -1,5 +1,5 @@
 use super::{
-    NAME, STOP, runtime,
+    LEGACY_NAME, NAME, STOP, runtime,
     security::{self, Descriptor, wide},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -39,8 +39,11 @@ fn manager(access: u32) -> Result<Service> {
     Service::new(unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), access) })
 }
 fn open(access: u32) -> Result<Service> {
+    open_named(NAME, access)
+}
+fn open_named(name: &str, access: u32) -> Result<Service> {
     let manager = manager(SC_MANAGER_CONNECT)?;
-    Service::new(unsafe { OpenServiceW(manager.0, wide(NAME).as_ptr(), access) })
+    Service::new(unsafe { OpenServiceW(manager.0, wide(name).as_ptr(), access) })
 }
 fn state(service: &Service) -> Result<u32> {
     let mut status: SERVICE_STATUS_PROCESS = unsafe { std::mem::zeroed() };
@@ -86,6 +89,9 @@ pub fn start() -> Result<()> {
 pub fn exists() -> bool {
     open(SERVICE_QUERY_STATUS).is_ok()
 }
+pub fn legacy_exists() -> bool {
+    open_named(LEGACY_NAME, SERVICE_QUERY_STATUS).is_ok()
+}
 pub fn server_pid() -> Result<u32> {
     let service = open(SERVICE_QUERY_STATUS)?;
     let mut status: SERVICE_STATUS_PROCESS = unsafe { std::mem::zeroed() };
@@ -108,11 +114,16 @@ pub fn server_pid() -> Result<u32> {
 }
 
 pub fn stop() -> Result<()> {
+    stop_named(NAME)?;
+    stop_named(LEGACY_NAME)
+}
+
+fn stop_named(name: &str) -> Result<()> {
     let manager = manager(SC_MANAGER_CONNECT)?;
     let raw = unsafe {
         OpenServiceW(
             manager.0,
-            wide(NAME).as_ptr(),
+            wide(name).as_ptr(),
             SERVICE_STOP | SERVICE_QUERY_STATUS,
         )
     };
@@ -137,6 +148,41 @@ pub fn stop() -> Result<()> {
             "旧网络助手未退出，请关闭 TUN 后重试"
         );
         std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+/// Delete the pre-rename service and its protected directory. Called from
+/// the elevated install/uninstall paths after both services are stopped,
+/// so no core can still be running out of the legacy directory.
+fn remove_legacy() -> Result<()> {
+    let manager = manager(SC_MANAGER_CONNECT)?;
+    let raw = unsafe { OpenServiceW(manager.0, wide(LEGACY_NAME).as_ptr(), 0x10000) };
+    if !raw.is_null() {
+        let service = Service::new(raw)?;
+        if unsafe { DeleteService(service.0) } == 0 {
+            ensure!(
+                unsafe { GetLastError() } == ERROR_SERVICE_DOES_NOT_EXIST,
+                "无法删除旧网络助手服务"
+            );
+        }
+    } else {
+        ensure!(
+            unsafe { GetLastError() } == ERROR_SERVICE_DOES_NOT_EXIST,
+            "无法访问旧网络助手服务"
+        );
+    }
+    remove_directory(&security::legacy_directory()?)
+}
+
+fn remove_directory(root: &std::path::Path) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while root.exists() {
+        match std::fs::remove_dir_all(root) {
+            Ok(()) => break,
+            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+            Err(error) => return Err(error).context("无法清理网络助手文件"),
+        }
     }
     Ok(())
 }
@@ -174,15 +220,20 @@ pub fn sync_core(source: &std::path::Path, expected_sha256: &str, version: &str)
         "待同步内核的版本号无效"
     );
     let root = security::installed_directory()?;
-    // Install or repair the helper in the same prompt when it is missing or
-    // belongs to another application version.
+    // Install, repair or migrate the helper in the same prompt when it is
+    // missing, belongs to another application version, or still uses the
+    // pre-rename service/directory. Installing with the target core in one
+    // pass avoids copying and hashing the bundled 60+ MiB core first only
+    // to replace it immediately below.
     let helper = root.join("clash-tun-launcher.exe");
     if !exists()
+        || legacy_exists()
         || !helper.is_file()
         || crate::file_hash::hash_file(&helper)?.0
             != crate::file_hash::hash_file(&std::env::current_exe()?)?.0
     {
-        install()?;
+        install_with_core(Some((source, expected_sha256, version)))?;
+        return start();
     }
     ensure!(
         std::os::windows::fs::MetadataExt::file_attributes(&std::fs::symlink_metadata(&root)?)
@@ -220,7 +271,8 @@ pub fn sync_core(source: &std::path::Path, expected_sha256: &str, version: &str)
     let staged_manifest = staged.path().join("core.json");
     std::fs::write(&staged_manifest, &manifest_bytes)?;
     security::protect(&staged_manifest, true)?;
-    drop(runtime::verify_core(staged.path())?);
+    // The copied bytes were just hashed against the expected digest above;
+    // re-hashing the whole core through verify_core only adds a full read.
 
     stop()?;
     let backup = tempfile::Builder::new()
@@ -276,6 +328,12 @@ pub fn reset_core() -> Result<()> {
 }
 
 pub fn install() -> Result<()> {
+    install_with_core(None)
+}
+
+/// Install or migrate the helper. With `core`, the given verified core is
+/// installed directly instead of the bundled one (kernel-switch migration).
+fn install_with_core(core: Option<(&std::path::Path, &str, &str)>) -> Result<()> {
     ensure!(
         security::administrator()?,
         "安装 Windows 网络助手需要管理员授权"
@@ -298,17 +356,45 @@ pub fn install() -> Result<()> {
         .prefix("install-")
         .tempdir_in(&root)?;
     security::protect(staged.path(), false)?;
-    for (from, name) in [
-        (source.clone(), "clash-tun-launcher.exe"),
-        (bundle.join("resources/mihomo.exe"), "mihomo.exe"),
-        (bundle.join("resources/core.json"), "core.json"),
-    ] {
-        ensure!(from.is_file(), "网络助手安装资源缺失：{}", from.display());
-        let to = staged.path().join(name);
-        std::fs::copy(from, &to)?;
-        security::protect(&to, true)?;
+    let launcher = staged.path().join("clash-tun-launcher.exe");
+    ensure!(source.is_file(), "网络助手安装资源缺失：{}", source.display());
+    std::fs::copy(&source, &launcher)?;
+    security::protect(&launcher, true)?;
+    match core {
+        Some((core_source, expected_sha256, version)) => {
+            ensure!(core_source.is_file(), "找不到待同步的 Mihomo 内核");
+            let (os, arch) = clash_client_core::mihomo_core::platform_target()
+                .context("当前平台不支持同步 Mihomo 内核")?;
+            clash_client_core::mihomo_core::validate_binary_header(core_source, os, arch)?;
+            let staged_exe = staged.path().join("mihomo.exe");
+            std::fs::copy(core_source, &staged_exe)?;
+            security::protect(&staged_exe, true)?;
+            let (copied_sha256, _) = crate::file_hash::hash_file(&staged_exe)?;
+            ensure!(
+                copied_sha256.eq_ignore_ascii_case(expected_sha256),
+                "复制期间内核文件发生变化"
+            );
+            let manifest = serde_json::to_vec_pretty(&serde_json::json!({
+                "system": "windows",
+                "arch": clash_client_core::mihomo_core::arch_label(arch),
+                "version": version,
+                "exe_sha256": copied_sha256,
+            }))?;
+            let staged_manifest = staged.path().join("core.json");
+            std::fs::write(&staged_manifest, &manifest)?;
+            security::protect(&staged_manifest, true)?;
+        }
+        None => {
+            for name in ["mihomo.exe", "core.json"] {
+                let from = bundle.join("resources").join(name);
+                ensure!(from.is_file(), "网络助手安装资源缺失：{}", from.display());
+                let to = staged.path().join(name);
+                std::fs::copy(from, &to)?;
+                security::protect(&to, true)?;
+            }
+            drop(runtime::verify_core(staged.path())?);
+        }
     }
-    drop(runtime::verify_core(staged.path())?);
     // Verify every new byte before stopping or replacing the old installation.
     stop()?;
     let backup = tempfile::Builder::new()
@@ -348,7 +434,7 @@ pub fn install() -> Result<()> {
         CreateServiceW(
             manager.0,
             wide(NAME).as_ptr(),
-            wide("Clash of Rust Network").as_ptr(),
+            wide("Rust Clash Network").as_ptr(),
             SERVICE_ALL_ACCESS,
             SERVICE_WIN32_OWN_PROCESS,
             SERVICE_DEMAND_START,
@@ -396,7 +482,9 @@ pub fn install() -> Result<()> {
         "无法设置网络助手访问权限"
     );
     replacement.committed = true;
-    Ok(())
+    // Both services were stopped above; the pre-rename registration and
+    // directory must not linger on drive C after migration.
+    remove_legacy()
 }
 
 pub fn uninstall() -> Result<()> {
@@ -419,16 +507,8 @@ pub fn uninstall() -> Result<()> {
             "无法访问网络助手服务"
         );
     }
-    let root = security::installed_directory()?;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while root.exists() {
-        match std::fs::remove_dir_all(&root) {
-            Ok(()) => break,
-            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
-            Err(error) => return Err(error).context("无法清理网络助手文件"),
-        }
-    }
-    Ok(())
+    remove_directory(&security::installed_directory()?)?;
+    remove_legacy()
 }
 
 static STATUS: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
