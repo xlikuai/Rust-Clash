@@ -1963,10 +1963,18 @@ impl Engine {
                 else {
                     continue;
                 };
-                if provider.get("type").and_then(|v| v.as_str()) != Some("http") {
+                // Mapping::get with a &str key panics on a missing key in
+                // yaml_serde, so look entries up by iteration.
+                let field = |key: &str| {
+                    provider
+                        .iter()
+                        .find(|(name, _)| name.as_str() == Some(key))
+                        .and_then(|(_, value)| value.as_str())
+                };
+                if field("type") != Some("http") {
                     continue;
                 }
-                match provider.get("path").and_then(|v| v.as_str()) {
+                match field("path") {
                     Some(path) => files.push(std::path::PathBuf::from(path)),
                     None => {
                         // Mihomo's default cache locations when the
