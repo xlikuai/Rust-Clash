@@ -142,7 +142,7 @@ fn check_setting(setting: ::windows::core::Result<NotificationSetting>) -> Resul
         // first toast. This is not the same as the user disabling notifications.
         Err(error) if error.code().0 == 0x80070490u32 as i32 => Ok(()),
         Err(error) => Err(error).context("Windows 无法读取应用通知设置"),
-        Ok(_) => anyhow::bail!("Windows 已禁用应用通知，请在系统设置中允许 Clash of Rust 发送通知"),
+        Ok(_) => anyhow::bail!("Windows 已禁用应用通知，请在系统设置中允许 Rust Clash 发送通知"),
     }
 }
 fn register_identity() -> Result<()> {
@@ -162,13 +162,13 @@ fn register_identity() -> Result<()> {
     }
     let (key, _) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
         .create_subkey(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))?;
-    key.set_value("DisplayName", &"Clash of Rust")?;
+    key.set_value("DisplayName", &"Rust Clash")?;
     key.set_value("IconUri", &icon.to_string_lossy().as_ref())?;
     key.set_value("ShowInSettings", &1u32)?;
     key.set_value("CustomActivator", &ACTIVATOR_TEXT)?;
     let (protocol, _) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
         .create_subkey(format!(r"Software\Classes\{PROTOCOL}"))?;
-    protocol.set_value("", &"URL:Clash of Rust notification")?;
+    protocol.set_value("", &"URL:Rust Clash notification")?;
     protocol.set_value("URL Protocol", &"")?;
     let (command, _) = protocol.create_subkey(r"shell\open\command")?;
     command.set_value(
@@ -188,9 +188,9 @@ fn register_shortcut() -> Result<()> {
     let roaming = std::env::var_os("APPDATA").context("无法定位当前用户开始菜单")?;
     // Per-user identity also supports the portable package without administrator access.
     let directory = std::path::PathBuf::from(roaming)
-        .join("Microsoft/Windows/Start Menu/Programs/Clash of Rust");
+        .join("Microsoft/Windows/Start Menu/Programs/Rust Clash");
     std::fs::create_dir_all(&directory)?;
-    let path = directory.join("Clash of Rust.lnk");
+    let path = directory.join("Rust Clash.lnk");
     let existed = path.exists();
     save_shortcut(&path, &executable)?;
     let destination = wide(&path);
@@ -236,7 +236,7 @@ fn save_shortcut(path: &Path, executable: &Path) -> Result<()> {
     unsafe {
         let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         shortcut.SetPath(PCWSTR(exe.as_ptr()))?;
-        shortcut.SetDescription(::windows::core::w!("Clash of Rust"))?;
+        shortcut.SetDescription(::windows::core::w!("Rust Clash"))?;
         let properties: IPropertyStore = shortcut.cast()?;
         let mut app_id = PROPVARIANT::default();
         PropVariantChangeType(

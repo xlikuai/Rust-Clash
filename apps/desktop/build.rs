@@ -50,11 +50,11 @@ BEGIN
   BLOCK "040904B0"
   BEGIN
    VALUE "CompanyName", "Clash of Rust contributors\0"
-   VALUE "FileDescription", "Clash of Rust\0"
+   VALUE "FileDescription", "Rust Clash\0"
    VALUE "FileVersion", "{version}\0"
-   VALUE "ProductName", "Clash of Rust\0"
+   VALUE "ProductName", "Rust Clash\0"
    VALUE "ProductVersion", "{version}\0"
-   VALUE "OriginalFilename", "clash-of-rust.exe\0"
+   VALUE "OriginalFilename", "Rust Clash.exe\0"
   END
  END
  BLOCK "VarFileInfo"

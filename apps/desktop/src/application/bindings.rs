@@ -1034,7 +1034,7 @@ impl native::Host for DesktopHost {
             };
             #[cfg(not(target_os = "macos"))]
             let executable = owner.with_file_name(if cfg!(windows) {
-                "clash-desktop-ui.exe"
+                "Rust Clash UI.exe"
             } else {
                 "clash-desktop-ui"
             });

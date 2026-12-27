@@ -614,7 +614,7 @@ fn create_native(
         exit,
     };
     let builder = TrayIconBuilder::new()
-        .with_tooltip("Clash of Rust")
+        .with_tooltip("Rust Clash")
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false);
     // A text title beside the icon wastes scarce menu-bar space on notched Macs.
@@ -623,7 +623,7 @@ fn create_native(
     let builder = builder.with_icon_templated(tray_icon(crate::icons::Kind::App));
     #[cfg(not(target_os = "macos"))]
     let builder = builder
-        .with_title("Clash of Rust")
+        .with_title("Rust Clash")
         .with_icon(tray_icon(crate::icons::Kind::App));
     let icon = builder.build()?;
     #[cfg(target_os = "macos")]

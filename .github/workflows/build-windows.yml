@@ -48,12 +48,12 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $stage = 'dist/Rust-Clash-portable'
           New-Item -ItemType Directory -Force $stage | Out-Null
-          foreach ($exe in 'clash-of-rust.exe','clash-desktop-ui.exe','clash-tun-launcher.exe') {
-            Copy-Item "target/release/$exe" "$stage/$exe"
-          }
+          Copy-Item 'target/release/clash-of-rust.exe' "$stage/Rust Clash.exe"
+          Copy-Item 'target/release/clash-desktop-ui.exe' "$stage/Rust Clash UI.exe"
+          Copy-Item 'target/release/clash-tun-launcher.exe' "$stage/clash-tun-launcher.exe"
           Copy-Item -Recurse 'bundle/resources' "$stage/resources"
           if (Test-Path 'LICENSE') { Copy-Item 'LICENSE' "$stage/LICENSE" }
-          $bat = "@echo off`r`nset CLASH_OF_RUST_DATA_DIR=%~dp0data`r`nstart `"`" `"%~dp0clash-of-rust.exe`"`r`n"
+          $bat = "@echo off`r`nset CLASH_OF_RUST_DATA_DIR=%~dp0data`r`nstart `"`" `"%~dp0Rust Clash.exe`"`r`n"
           Set-Content -Path "$stage/start.bat" -Value $bat -Encoding ascii -NoNewline
           $zip = 'dist/Rust-Clash-portable.zip'
           Compress-Archive -Path "$stage/*" -DestinationPath $zip -Force

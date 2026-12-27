@@ -49,7 +49,7 @@ pub mod subscription;
 pub mod support;
 pub mod update;
 
-pub const WINDOW_TITLE: &str = "Clash of Rust";
+pub const WINDOW_TITLE: &str = "Rust Clash";
 
 pub const VERSION: &str = match option_env!("CLASH_OF_RUST_BUILD_VERSION") {
     Some(version) => version,
