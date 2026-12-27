@@ -563,6 +563,7 @@ struct App {
     copy_request: Option<desktop_view::CopyRequest>,
     copy_result: Option<(i32, bool)>,
     hidden_ticks: u8,
+    poll_ticks: u8,
     group_expansion: BTreeMap<String, bool>,
     group_offsets: BTreeMap<String, usize>,
     testing_groups: BTreeMap<DelayBatch, BTreeSet<String>>,
@@ -897,6 +898,7 @@ impl App {
             copy_request: None,
             copy_result: None,
             hidden_ticks: 0,
+            poll_ticks: 0,
             group_expansion: BTreeMap::new(),
             group_offsets: BTreeMap::new(),
             testing_groups: BTreeMap::new(),
@@ -2998,6 +3000,21 @@ impl App {
                     if self.visible && matches!(scope, Scope::Other) {
                         self.hidden_ticks = (self.hidden_ticks + 1) % 3;
                         if self.hidden_ticks != 0 {
+                            return overview;
+                        }
+                    }
+                    // Home/proxies/rules/logs change slowly; polling and
+                    // repainting them every second is the main steady UI
+                    // CPU cost in software rendering. Connections keep
+                    // 1s rates. Speed figures update every 2s instead.
+                    if self.visible
+                        && matches!(
+                            scope,
+                            Scope::Home | Scope::Proxies | Scope::Rules | Scope::Logs
+                        )
+                    {
+                        self.poll_ticks = (self.poll_ticks + 1) % 2;
+                        if self.poll_ticks != 0 {
                             return overview;
                         }
                     }

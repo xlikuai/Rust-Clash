@@ -220,7 +220,7 @@ export component BusySpinner inherits Rectangle {
 export component NoticeCountdown inherits ProgressTrack {
     in property <int> revision;
     in property <float> elapsed;
-    // Stepped by a 200ms timer instead of animation-tick(): the toast is
+    // Stepped by a 500ms timer instead of animation-tick(): the toast is
     // mounted over a shadow-blurred panel, and a tick binding repainted
     // it on every display frame for the whole 5s countdown.
     property <float> fraction: 1;
@@ -230,9 +230,9 @@ export component NoticeCountdown inherits ProgressTrack {
         self.fraction = clamp(1 - root.elapsed / 5, 0, 1);
     }
     Timer {
-        interval: 200ms;
+        interval: 500ms;
         running: root.fraction > 0;
-        triggered => { root.fraction = max(0, root.fraction - 0.04); }
+        triggered => { root.fraction = max(0, root.fraction - 0.1); }
     }
     init => { self.reset(); }
     changed revision => { self.reset(); }

@@ -603,7 +603,8 @@ pub fn run() -> anyhow::Result<()> {
                     idle_reclaim.stop();
                     sync_scale(&window, None);
                     crate::motion::refresh(&window);
-                    repaint::invalidate(native_window);
+                    // Focus alone does not stale pixels; a full-window
+                    // invalidation here repainted everything on alt-tab.
                     send(&native, UiEvent::Focused);
                 }
                 WindowEvent::Occluded(false) => {

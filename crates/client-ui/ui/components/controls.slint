@@ -1,4 +1,5 @@
 import { Motion, Entrance, ProgressTrack, BusySpinner } from "motion.slint";
+import { UiData } from "../state.slint";
 import { Theme } from "../theme/palette.slint";
 import { PostalAirmail, PostalPerforation, PostalPostmark } from "../theme/postal.slint";
 import { ControlAccess } from "control-access.slint";
@@ -120,11 +121,14 @@ export component Panel {
     in property <bool> clip-content;
     // Kept clear of the surface's antialiased edge; the spread restores the shadow's size.
     property <length> shadow-inset: root.border-width + 1px;
+    // Software rendering pays for blur area on every repaint; cap it there.
+    // Hardware acceleration keeps the designed shadow.
+    property <length> effective-blur: UiData.hardware-acceleration ? root.shadow-blur : min(root.shadow-blur, 6px);
     // The Gaussian is cut off at 3σ, with σ half the blur; the margin covers rounding.
     // The spread deepens the ring's hole by twice the inset.
     property <length> shadow-ring: min(min(self.width, self.height) / 2 - root.shadow-inset,
-        max(1px, root.shadow-blur * 1.5 + abs(root.shadow-offset-y) + 1px - 2 * root.shadow-inset));
-    if root.shadow-color.alpha > 0 && (root.shadow-blur > 0px || root.shadow-offset-y != 0px): Rectangle {
+        max(1px, root.effective-blur * 1.5 + abs(root.shadow-offset-y) + 1px - 2 * root.shadow-inset));
+    if root.shadow-color.alpha > 0 && (root.effective-blur > 0px || root.shadow-offset-y != 0px): Rectangle {
         x: root.shadow-inset; y: root.shadow-inset;
         width: max(0px, parent.width - 2 * root.shadow-inset);
         height: max(0px, parent.height - 2 * root.shadow-inset);
@@ -132,7 +136,7 @@ export component Panel {
         // Hidden under the opaque surface; theme colors are validated as opaque.
         border-width: max(0px, root.shadow-ring); border-color: Theme.surface;
         drop-shadow-spread: root.shadow-inset;
-        drop-shadow-blur: root.shadow-blur;
+        drop-shadow-blur: root.effective-blur;
         drop-shadow-offset-y: root.shadow-offset-y;
         drop-shadow-color: root.shadow-color;
     }
