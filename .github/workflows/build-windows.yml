@@ -1,0 +1,70 @@
+name: Build Windows portable
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [margaret]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.15'
+          architecture: x64
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.100.1-x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: windows-portable-${{ hashFiles('Cargo.lock') }}
+          cache-bin: false
+      - name: Freeze build inputs
+        run: python scripts/build_inputs.py resolve
+      - name: Build desktop (no CLI)
+        run: cargo build -p clash-of-rust -p clash-desktop-ui --release --locked --bins
+      - name: Test core and runtime
+        run: cargo test -p clash-client-core -p clash-client-runtime --release --locked
+      - name: Prepare resources (mihomo + Geo)
+        run: python scripts/prepare-resources.py --system windows --arch x64
+      - name: Assemble portable zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = 'dist/Rust-Clash-portable'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          foreach ($exe in 'clash-of-rust.exe','clash-desktop-ui.exe','clash-tun-launcher.exe') {
+            Copy-Item "target/release/$exe" "$stage/$exe"
+          }
+          Copy-Item -Recurse 'bundle/resources' "$stage/resources"
+          if (Test-Path 'LICENSE') { Copy-Item 'LICENSE' "$stage/LICENSE" }
+          $bat = "@echo off`r`nset CLASH_OF_RUST_DATA_DIR=%~dp0data`r`nstart `"`" `"%~dp0clash-of-rust.exe`"`r`n"
+          Set-Content -Path "$stage/start.bat" -Value $bat -Encoding ascii -NoNewline
+          $zip = 'dist/Rust-Clash-portable.zip'
+          Compress-Archive -Path "$stage/*" -DestinationPath $zip -Force
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  Rust-Clash-portable.zip" | Set-Content "$zip.sha256" -Encoding ascii
+          Get-ChildItem dist | Format-Table Name, Length
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Rust-Clash-portable
+          path: |
+            dist/Rust-Clash-portable.zip
+            dist/Rust-Clash-portable.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
