@@ -1936,41 +1936,111 @@ impl Engine {
         providers
     }
 
-    async fn refresh_providers(&self, payload: &str) {
-        for (kind, name) in Self::payload_providers(payload) {
-            if let Err(error) = self.api.update_provider(kind, &name).await {
-                append(
+    /// Force-refresh every declared provider in parallel. Serial refresh
+    /// stacked each provider's fetch (up to the 15s timeout) onto the
+    /// subscription update, which read as the UI hanging for minutes
+    /// when several providers were slow or unreachable. Returns the
+    /// number of providers that kept their cache.
+    async fn refresh_providers(&self, payload: &str) -> usize {
+        let providers = Self::payload_providers(payload);
+        if providers.is_empty() {
+            return 0;
+        }
+        let started = Instant::now();
+        let mut tasks = tokio::task::JoinSet::new();
+        for (kind, name) in providers {
+            let api = self.api.clone();
+            tasks.spawn(async move {
+                let started = Instant::now();
+                let result = api.update_provider(kind, &name).await;
+                (name, started.elapsed(), result)
+            });
+        }
+        let mut failures = 0;
+        while let Some(joined) = tasks.join_next().await {
+            match joined {
+                Ok((name, elapsed, Ok(()))) => append(
                     &self.logs,
-                    format!("[客户端] provider {name} 刷新失败，保留缓存：{error:#}"),
-                );
+                    format!(
+                        "[客户端] provider {name} 已刷新（{}ms）",
+                        elapsed.as_millis()
+                    ),
+                ),
+                Ok((name, elapsed, Err(error))) => {
+                    failures += 1;
+                    append(
+                        &self.logs,
+                        format!(
+                            "[客户端] provider {name} 刷新失败（{}ms），保留缓存，组内节点可能仍是旧的：{error:#}",
+                            elapsed.as_millis()
+                        ),
+                    );
+                }
+                Err(error) => {
+                    failures += 1;
+                    append(
+                        &self.logs,
+                        format!("[客户端] provider 刷新任务异常，保留缓存：{error}"),
+                    );
+                }
             }
         }
+        append(
+            &self.logs,
+            format!(
+                "[客户端] provider 刷新完成：失败 {failures} 个，共 {}ms",
+                started.elapsed().as_millis()
+            ),
+        );
+        failures
+    }
+
+    /// Groups or inline members from the payload that the core is not
+    /// serving. Checking group names alone passed whenever the names
+    /// already existed, even if the nodes inside them were still the
+    /// previous subscription's.
+    fn missing_group_members(payload: &str, proxies: &Proxies) -> Vec<String> {
+        let Ok(value) = yaml_serde::from_str::<yaml_serde::Value>(payload) else {
+            return Vec::new();
+        };
+        let Some(groups) = value["proxy-groups"].as_sequence() else {
+            return Vec::new();
+        };
+        let mut missing = Vec::new();
+        for group in groups {
+            let Some(name) = group["name"].as_str() else {
+                continue;
+            };
+            let Some(served) = proxies.proxies.get(name) else {
+                missing.push(name.to_owned());
+                continue;
+            };
+            if let Some(members) = group["proxies"].as_sequence() {
+                for member in members.iter().filter_map(|member| member.as_str()) {
+                    if !served.all.iter().any(|node| node.as_str() == member) {
+                        missing.push(format!("{name}/{member}"));
+                    }
+                }
+            }
+        }
+        missing
     }
 
     /// The reload is only done once the core actually serves the new
-    /// proxy groups; otherwise roll back instead of leaving the UI on
-    /// stale groups with a success notice.
+    /// proxy groups and their inline members; otherwise roll back
+    /// instead of leaving the UI on stale groups with a success notice.
     async fn verify_groups_applied(&self, payload: &str) -> Result<()> {
-        let value: yaml_serde::Value = yaml_serde::from_str(payload)?;
-        let Some(groups) = value["proxy-groups"].as_sequence() else {
-            return Ok(());
-        };
-        let expected: Vec<&str> = groups
-            .iter()
-            .filter_map(|group| group["name"].as_str())
-            .collect();
-        if expected.is_empty() {
-            return Ok(());
-        }
         let proxies: Proxies = self.api.get("proxies").await?;
-        let missing: Vec<&str> = expected
-            .into_iter()
-            .filter(|name| !proxies.proxies.contains_key(*name))
-            .collect();
+        let missing = Self::missing_group_members(payload, &proxies);
         ensure!(
             missing.is_empty(),
             "内核重载后代理组未生效：{}",
-            missing.join("、")
+            missing
+                .iter()
+                .take(10)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("、")
         );
         Ok(())
     }
@@ -2005,8 +2075,16 @@ impl Engine {
             };
             let previous = preserved(&read_runtime_config(&path)?)?;
             let next = preserved(payload)?;
+            let started = Instant::now();
             self.validate_candidate(&next, &self.store.runtime(), private)
                 .await?;
+            append(
+                &self.logs,
+                format!(
+                    "[客户端] 订阅更新分段：内核校验 {}ms",
+                    started.elapsed().as_millis()
+                ),
+            );
             transaction.stage(&path, next.as_bytes())?;
             (Some(previous), Some(next))
         } else {
@@ -2035,10 +2113,18 @@ impl Engine {
                     "profile_update",
                     json!({"active":active}),
                 );
+                let started = Instant::now();
                 self.api
                     .reload(next)
                     .await
                     .map_err(|error| (ApplyStage::Reload, error))?;
+                append(
+                    &self.logs,
+                    format!(
+                        "[客户端] 订阅更新分段：内核重载 {}ms",
+                        started.elapsed().as_millis()
+                    ),
+                );
                 self.healthy()
                     .await
                     .map_err(|error| (ApplyStage::HealthCheck, error))?;
@@ -2046,11 +2132,20 @@ impl Engine {
                 // expired; without a forced refetch, groups fed by `use:`
                 // keep stale nodes and the update looks like only the YAML
                 // file changed. Best effort: a provider that cannot be
-                // fetched keeps its cache instead of failing the update.
-                self.refresh_providers(next).await;
+                // fetched keeps its cache instead of failing the update,
+                // but the failure is logged per provider above.
+                let _ = self.refresh_providers(next).await;
+                let started = Instant::now();
                 self.verify_groups_applied(next)
                     .await
                     .map_err(|error| (ApplyStage::HealthCheck, error))?;
+                append(
+                    &self.logs,
+                    format!(
+                        "[客户端] 订阅更新分段：代理组核对 {}ms",
+                        started.elapsed().as_millis()
+                    ),
+                );
             }
             transaction
                 .commit()
@@ -4168,6 +4263,31 @@ mod memory_tests {
         );
         assert!(Engine::payload_providers("proxies: []\n").is_empty());
         assert!(Engine::payload_providers("not: [valid").is_empty());
+    }
+
+    #[test]
+    fn missing_group_members_checks_nodes_not_just_group_names() {
+        let payload = "proxy-groups:\n  - {name: Main, type: select, proxies: [NewNode, DIRECT]}\n  - {name: Feed, type: select, use: [feed]}\n";
+        let stale: Proxies = serde_json::from_value(json!({"proxies": {
+            "Main": {"type": "Selector", "now": "OldNode", "all": ["OldNode", "DIRECT"]},
+            "Feed": {"type": "Selector", "now": "OldNode", "all": ["OldNode"]}
+        }}))
+        .unwrap();
+        assert_eq!(
+            Engine::missing_group_members(payload, &stale),
+            vec!["Main/NewNode".to_owned()]
+        );
+        let fresh: Proxies = serde_json::from_value(json!({"proxies": {
+            "Main": {"type": "Selector", "now": "NewNode", "all": ["NewNode", "DIRECT"]},
+            "Feed": {"type": "Selector", "now": "NewNode", "all": ["NewNode"]}
+        }}))
+        .unwrap();
+        assert!(Engine::missing_group_members(payload, &fresh).is_empty());
+        let absent: Proxies = serde_json::from_value(json!({"proxies": {}})).unwrap();
+        assert_eq!(
+            Engine::missing_group_members(payload, &absent),
+            vec!["Main".to_owned(), "Feed".to_owned()]
+        );
     }
 
     #[test]

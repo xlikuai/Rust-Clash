@@ -1023,8 +1023,13 @@ impl Api {
         let mut url = self.url(&["configs"])?;
         url.query_pairs_mut()
             .append_pair("force", if force { "true" } else { "false" });
+        // Applying a subscription reload parses the payload, loads Geo
+        // data and may fetch providers; that routinely outlives the 8s
+        // poll timeout, and a client-side timeout here would roll back
+        // a reload the core is still applying.
         Self::checked(
             self.request(Method::PUT, url)
+                .timeout(Duration::from_secs(30))
                 .json(&Payload { payload })
                 .send()
                 .await?,
