@@ -47,6 +47,7 @@ pub(crate) fn fixture(store: Store) -> Engine {
         remote_running: false,
         control_server: None,
         external_logs_until: None,
+        skip_validate_once: false,
         view_revision: 0,
         network_monitor: Default::default(),
     }

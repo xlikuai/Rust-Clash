@@ -72,6 +72,7 @@ impl Engine {
             remote_running: meta.running,
             control_server: None,
             external_logs_until: None,
+            skip_validate_once: false,
             view_revision: meta.view_revision,
             network_monitor: Default::default(),
         }))

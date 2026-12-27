@@ -259,7 +259,7 @@ impl Engine {
         if tun {
             append(
                 &self.logs,
-                "[客户端] 正在同步 TUN 受保护内核（需管理员授权）…".into(),
+                "[客户端] 正在同步 TUN 受保护内核（需管理员授权）…",
             );
         }
         let replaced = tun && self.authorize_running(next, previous.as_ref()).await?;
