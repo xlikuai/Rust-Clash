@@ -5,8 +5,10 @@
 
 ## 1. 下载与安装（便携版）
 
-1. 打开仓库 Actions 页面最新一次成功的 **Build Windows portable** 构建，
-   在 Artifacts 区下载 `Rust-Clash-portable`（保留 14 天，过期需重新触发构建）。
+1. 登录 GitHub 后打开仓库 Actions 页面最新一次成功的 **Build Windows portable**
+   构建（最后一版为 run `52234102398`），在 Artifacts 区点
+   `Rust-Clash-portable` 名字下载（保留 14 天，过期需重新触发构建；
+   未登录时 artifact 不可点，页面右上角会显示 Sign in）。
 2. 下载的 zip 右键 → 属性 → 勾选「解除锁定」→ 确定（未签名程序的常规步骤，
    否则 Windows 可能弹发布者警告）。
 3. 解压到任意目录（建议 D 盘，如 `D:\Rust-Clash-portable\`），目录结构：
@@ -125,6 +127,12 @@
 
 ## 9. 常见问题
 
+- **C 盘 AppData 里有 clash-of-rust 文件夹**：旧版本直接双击 exe 时建的。
+  新版数据固定在软件目录 `data\` 并会自动迁移旧配置；确认软件目录数据正常
+  （改个设置看 `data\settings.json` 时间更新）后，可手动删除
+  `AppData\Local\clash-of-rust` 与 `AppData\Roaming\clash-of-rust`。
+  若最新订阅只在 AppData 那套，先把其 `data` 内容拷到软件目录 `data\` 再删。
+  `C:\Program Files\Rust Clash Network` 是 TUN 受保护副本，不要删。
 - **任务栏图标是白纸**：覆盖新版后从托盘彻底退出再启动；若旧白纸固定项还在，
   右键取消固定后重新固定新图标。
 - **系统代理不通、测速全灭**：先切 TUN 再切回系统代理复测；仍不行看日志页

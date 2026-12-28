@@ -6,8 +6,10 @@
 > 使用者视角的操作说明见 [使用手册](rust-clash-user-manual.md)。
 >
 > 基线：上游 `0.7.7-dev.11.direct-latency`（提交 `e70ba931`）。
-> 最后一版构建：GitHub Actions run `52152440300`（head `20fdd3b6`，2026-12-28 使用者实机确认可用），
-> artifact `Rust-Clash-portable`（76,358,578 B，保留至 2027-01-10）。
+> 最后一版构建：GitHub Actions run `52234102398`（head `5be229c2`，portable 数据目录版），
+> artifact `Rust-Clash-portable`（76,360,573 B，保留至 2027-01-11）。
+> 此前 run `52152440300`（head `20fdd3b6`）为使用者 2026-12-28 实机确认可用的
+> CPU/内存平衡版；最后一版在其上只加 portable 数据目录判定（§4.12）。
 > 许可证沿用上游 GPL-3.0-only（部分 IP 检测代码 AGPL-3.0），见仓库 `LICENSE`。
 
 ## 1. 定位与形态
@@ -240,7 +242,7 @@ mihomo 内核为独立进程，普通模式以当前用户运行，TUN 模式由
 ### 4.11 UI CPU / 内存优化历程（多轮，含教训）
 
 使用者实机数据驱动（Win10，窗口 985×693）；上游官方版对照约 CPU 8% / 内存 430 MB 常驻。
-最终状态（run `52152440300`）使用者确认可用：静默约 0.5% / 59 MB，
+CPU/内存最终状态（run `52152440300`，最后一版 `52234102398` 沿用）使用者确认可用：静默约 0.5% / 59 MB，
 设置页约 7% / 134 MB（硬件加速开），代理页峰值明显低于此前 376 MB 且十几秒内回落。
 关窗/最小化到托盘后 UI 进程退出、CPU 归零是上游双进程设计，不是 bug。
 
@@ -272,7 +274,7 @@ mihomo 内核为独立进程，普通模式以当前用户运行，TUN 模式由
    首页/代理/规则/日志轮询 2 秒（连接页保持 1 秒速率）；软件渲染阴影模糊封顶 6px
    （硬件加速保持原设计，经 Motion 全局传标志，勿走 `state.slint` 会循环导入）；
    去掉 Focused 时整窗失效。设置页约 134 MB 不触发修剪，保 CPU。
-6. **代理页峰值（`20fdd3b6`，最后一版）**：代理页 376 MB 峰值活集排查——
+6. **代理页峰值（`20fdd3b6`）**：代理页 376 MB 峰值活集排查——
    数据模型无罪（28 组只是字符串行，折叠组不带节点模型，离页清空）；
    季节主题图合计约 1 MB 无罪；字形/emoji 缓存是 femtovg 内部 atlas，
    Slint 1.19 无公开上限 API，无法直接封顶。放大项是图层：代理列表整体入场
@@ -287,7 +289,32 @@ mihomo 内核为独立进程，普通模式以当前用户运行，TUN 模式由
 不要恢复 `animation-tick()` 高频绑定或每帧整窗失效；阴影/透明度图层在
 软件渲染与硬件加速下都是成本项，新增大面积动画先评估离屏层。
 
-### 4.12 构建 workflow 与修复提交
+### 4.12 Portable 数据目录判定与 AppData 迁移（`5be229c2`，最后一版）
+
+问题：数据目录原先只认 `start.bat` 设置的环境变量 `CLASH_OF_RUST_DATA_DIR`。
+直接双击 exe、开始菜单快捷方式、开机自启、通知激活都不带该变量，于是回落
+上游默认 `%LOCALAPPDATA%\clash-of-rust\ClashOfRust\data`，整套数据
+（cores/profiles/runtime/settings 等）写进 C 盘 AppData 且沿用上游文件名；
+通知图标写死在 `%APPDATA%\clash-of-rust\ClashOfRust\notifications\app.png`。
+
+改法（判定顺序见 §1）：
+
+- `Store::portable_root_for` 做 portable 标记检测：exe 旁有 `start.bat`、
+  `data\settings.json`/`profiles.json`，或 fork exe 名（`Rust Clash*`）+
+  `resources\`，任一满足即数据落 exe 旁 `data\`，与启动方式无关（含单元测试）。
+- 通知图标改到 `data\notifications\app.png`，不再写 Roaming。
+  开始菜单 `Rust Clash` 快捷方式保留（任务栏/通知身份要求，见 §4.9）。
+- 迁移：首次启动若软件目录 `data\` 无 `settings.json`，自动从 AppData
+  旧目录拷贝迁移（跳过 lock 文件、不覆盖已有文件、不删旧目录）。
+  软件目录已有配置则不迁移，AppData 那套只是直启时建的副本。
+- 清理（手动，确认 D 盘 `data\settings.json` 时间更新且 AppData 时间不再变后）：
+  删除 `%LOCALAPPDATA%\clash-of-rust` 与 `%APPDATA%\clash-of-rust`。
+  若最新订阅/设置只存在于 AppData 那套，先把其 `data` 内容拷到软件目录
+  `data\` 覆盖后再删。
+- 例外不变：TUN 受保护副本 `C:\Program Files\Rust Clash Network\`
+  是 SYSTEM 内核隔离设计（§4.6），不随 portable 迁移。
+
+### 4.13 构建 workflow 与修复提交
 
 `2341aaf8` 新增 workflow；`1adcee46`/`525df91e`/`33ef338d`/`765037af`/`06f0a228`
 为构建修复（GH_TOKEN、CRLF、去快照冻结、跳过不稳定测试）；
@@ -309,6 +336,7 @@ mihomo 内核为独立进程，普通模式以当前用户运行，TUN 模式由
 | 设置页 | `crates/client-ui/ui/pages/settings.slint` |
 | 图标/AUMID | exe 图标资源、`crates/client-runtime/src/platform/notification/windows.rs` |
 | CPU/内存 | `crates/client-runtime/src/platform/memory.rs`（修剪护栏）、`apps/desktop-ui/src/process.rs`（paint_key/回收触发/周期自检）、`crates/client-ui/ui/components/motion.slint`（动画步进） |
+| Portable 数据目录 | `crates/client-core/src/config/mod.rs`（`Store::default_root`/`portable_root_for`、AppData 迁移）、`crates/client-runtime/src/platform/notification/windows.rs`（图标路径） |
 | 构建 | `.github/workflows/build-windows.yml`、`scripts/prepare-resources.py` |
 
 改共享接口时注意：desktop-protocol 版本、移动端（Android/iOS）调用者、
@@ -366,5 +394,9 @@ mihomo 内核为独立进程，普通模式以当前用户运行，TUN 模式由
 10. CPU/内存：静默约 0.5% / 59 MB；代理页停一分钟峰值明显低于 376 MB 且十几秒回落；
     设置页/首页 CPU 不差于上游约 8% 量级；关窗到托盘 UI 进程消失属正常。
     触发 toast/切内核时 CPU 不再两位数；进度动画略步进属预期。
-11. 数据：配置/订阅/节点选择在 `data\` 内，整目录可拷贝到另一台 Windows 机器使用
+11. 数据/portable：直接双击 exe（不用 `start.bat`）启动并改一个设置，
+    软件目录 `data\settings.json` 时间更新，AppData 下 `clash-of-rust`
+    时间不再变（确认后可手动删 Local/Roaming 两处旧目录，见 §4.12）；
+    通知图标在 `data\notifications\app.png`；配置/订阅/节点选择都在
+    `data\` 内，整目录可拷贝到另一台 Windows 机器使用
     （TUN 服务需在新机重新注册，见使用手册）。
