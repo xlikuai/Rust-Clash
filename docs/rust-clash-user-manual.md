@@ -22,9 +22,15 @@
      data\                 首次运行后生成：配置、订阅拷贝、运行配置、下载的内核
    ```
 
-4. 双击 `start.bat` 启动。它把数据目录设为同目录 `data\`，
-   所有配置、订阅、缓存都写在软件目录内，不写 C 盘数据目录（TUN 例外见 §3）。
-   不要直接双击 exe 启动，否则数据目录会落到默认位置。
+4. 双击 `start.bat` 或直接双击 `Rust Clash.exe` 启动都可以：程序会检测
+   便携标记（同目录 `start.bat` / `resources\` / 已有 `data\`），数据目录
+   固定为同目录 `data\`，所有配置、订阅、缓存都写在软件目录内，
+   不写 C 盘 AppData（TUN 例外见 §3；开始菜单里会有一个 Rust Clash
+   快捷方式，是 Windows 任务栏图标/通知身份要求）。旧版本直启 exe 曾在
+   `C:\Users\<用户名>\AppData\Local\clash-of-rust` 建过数据：新版首次启动
+   若软件目录 `data\` 还没有配置，会自动把旧数据迁移过来；确认软件目录
+   数据正常后，可手动删除 AppData 下的 `clash-of-rust` 文件夹
+   （Local 与 Roaming 两处）。
 5. 更新版本：下载新 artifact，**从托盘彻底退出旧版**后，覆盖 exe 与 `resources\`，
    `data\` 不动，配置订阅全部保留。旧版遗留的 `clash-of-rust.exe` /
    `clash-desktop-ui.exe` 手动删掉，避免混目录。回退同理换回旧 exe。

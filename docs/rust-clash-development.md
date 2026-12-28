@@ -13,8 +13,19 @@
 ## 1. 定位与形态
 
 - 本 fork 只交付 **Windows x64 便携版**（portable zip，解压即用，无安装器、无 CLI）。
-- 数据目录在软件目录内（`data\`，由 `start.bat` 设置 `CLASH_OF_RUST_DATA_DIR=%~dp0data`），
-  不写 `%LOCALAPPDATA%` 数据目录；TUN 模式例外，见 §4.6。
+- 数据目录在软件目录内（`data\`）。判定顺序（`Store::default_root`，
+  `crates/client-core/src/config/mod.rs`）：环境变量 `CLASH_OF_RUST_DATA_DIR`
+  （`start.bat` 设置）> portable 标记检测（exe 旁有 `start.bat`、
+  `data\settings.json`/`profiles.json`，或 fork exe 名 + `resources\`）
+  > 上游默认 `%LOCALAPPDATA%\clash-of-rust\ClashOfRust\data`。
+  直接双击 exe、开始菜单快捷方式、开机自启、通知激活都不带环境变量，
+  靠标记检测落到 exe 旁 `data\`；早期版本无检测时直启 exe 会在 AppData
+  建一整套数据，升级后若 portable `data\` 无 `settings.json` 会自动从
+  AppData 旧目录迁移拷贝（不覆盖已有文件、不删旧目录，确认无误后手动删
+  `%LOCALAPPDATA%\clash-of-rust` 与 `%APPDATA%\clash-of-rust`）。
+  通知图标在 `data\notifications\app.png`。开始菜单快捷方式
+  （`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Rust Clash\`）是
+  Windows 任务栏/通知身份要求，保留。TUN 模式例外，见 §4.6。
 - 构建在 GitHub Actions 云端完成（本地无 MSVC 工具链要求），见 §3。
 - 产品名 **Rust Clash**：主程序 `Rust Clash.exe`、界面进程 `Rust Clash UI.exe`、
   TUN launcher 保留内部名 `clash-tun-launcher.exe`（牵涉已注册服务的受保护副本同步路径，勿改名）。

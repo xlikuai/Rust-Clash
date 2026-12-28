@@ -159,9 +159,10 @@ fn register_identity() -> Result<()> {
     // Portable Win32 apps have no MSIX identity. A shortcut alone can remain
     // invisible to the notification platform until Explorer indexes it, causing
     // ERROR_NOT_FOUND. Register the same AUMID explicitly for the current user.
-    let data = std::env::var_os("APPDATA").context("无法定位应用通知目录")?;
-    // Keep the icon inside the same per-user data tree covered by the uninstaller.
-    let directory = std::path::PathBuf::from(data).join("clash-of-rust/ClashOfRust/notifications");
+    // Keep the icon inside the data directory (portable `data/` beside
+    // the exe, or the legacy per-user tree for installed layouts) so a
+    // portable install writes nothing under AppData for notifications.
+    let directory = crate::config::Store::default_root()?.join("notifications");
     std::fs::create_dir_all(&directory)?;
     let icon = directory.join("app.png");
     // Always refresh: an older build may have left a different icon here.

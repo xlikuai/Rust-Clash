@@ -719,20 +719,61 @@ pub struct Store {
 }
 
 impl Store {
+    /// Legacy per-user data root (upstream layout). Only used when the
+    /// portable layout is not detected, and as the migration source.
+    pub fn legacy_root() -> Result<PathBuf> {
+        Ok(ProjectDirs::from("org", "clash-of-rust", "ClashOfRust")
+            .context("无法确定应用数据目录")?
+            .data_local_dir()
+            .to_owned())
+    }
+    /// Portable layout: data lives in `data/` beside the executable.
+    /// Detected from markers shipped in the portable zip so that direct
+    /// exe launches, the Start Menu shortcut, autostart and notification
+    /// activation (none of which carry CLASH_OF_RUST_DATA_DIR from
+    /// start.bat) still use the portable data directory instead of
+    /// silently falling back to AppData.
+    pub fn portable_root_for(executable: &Path) -> Option<PathBuf> {
+        let directory = executable.parent()?;
+        let data = directory.join("data");
+        let fork_executable = executable
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| stem.starts_with("Rust Clash"));
+        let portable = directory.join("start.bat").is_file()
+            || data.join("settings.json").is_file()
+            || data.join("profiles.json").is_file()
+            || (fork_executable && directory.join("resources").is_dir());
+        portable.then_some(data)
+    }
     pub fn default_root() -> Result<PathBuf> {
-        Ok(
-            if let Some(path) = std::env::var_os("CLASH_OF_RUST_DATA_DIR") {
-                PathBuf::from(path)
-            } else {
-                ProjectDirs::from("org", "clash-of-rust", "ClashOfRust")
-                    .context("无法确定应用数据目录")?
-                    .data_local_dir()
-                    .to_owned()
-            },
-        )
+        if let Some(path) = std::env::var_os("CLASH_OF_RUST_DATA_DIR")
+            && !path.is_empty()
+        {
+            return Ok(PathBuf::from(path));
+        }
+        if let Ok(executable) = std::env::current_exe()
+            && let Some(root) = Self::portable_root_for(&executable)
+        {
+            return Ok(root);
+        }
+        Self::legacy_root()
     }
     pub fn discover() -> Result<Self> {
-        Self::at(Self::default_root()?)
+        let root = Self::default_root()?;
+        // One-time migration: a portable install without settings yet
+        // inherits the legacy AppData tree (e.g. created by direct exe
+        // launches before portable detection existed). Never overwrite
+        // an existing portable settings file; the legacy tree is left
+        // in place for the user to delete after verifying.
+        if !root.join("settings.json").is_file()
+            && let Ok(legacy) = Self::legacy_root()
+            && legacy != root
+            && legacy.join("settings.json").is_file()
+        {
+            let _ = copy_tree(&legacy, &root);
+        }
+        Self::at(root)
     }
     pub fn at(root: PathBuf) -> Result<Self> {
         for name in ["profiles", "runtime"] {
@@ -856,6 +897,26 @@ impl Store {
     pub fn runtime(&self) -> PathBuf {
         self.root.join("runtime")
     }
+}
+
+/// Best-effort recursive copy for legacy data migration. Lock files are
+/// skipped; existing destination files are never overwritten.
+fn copy_tree(source: &Path, destination: &Path) -> Result<()> {
+    std::fs::create_dir_all(destination)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let target = destination.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else if kind.is_file()
+            && entry.path().extension().is_none_or(|ext| ext != "lock")
+            && !target.exists()
+        {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -1269,6 +1330,63 @@ fn apply_rules(map: &mut Mapping, overrides: &RuleOverrides) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_root_detected_from_zip_markers() {
+        let root = tempfile::tempdir().unwrap();
+        let exe = root.path().join("Rust Clash.exe");
+        // Bare exe without markers: not portable.
+        assert_eq!(Store::portable_root_for(&exe), None);
+        // start.bat marker from the portable zip.
+        std::fs::write(root.path().join("start.bat"), b"").unwrap();
+        assert_eq!(
+            Store::portable_root_for(&exe),
+            Some(root.path().join("data"))
+        );
+        std::fs::remove_file(root.path().join("start.bat")).unwrap();
+        // Existing portable settings.
+        std::fs::create_dir_all(root.path().join("data")).unwrap();
+        std::fs::write(root.path().join("data/settings.json"), b"{}").unwrap();
+        assert_eq!(
+            Store::portable_root_for(&exe),
+            Some(root.path().join("data"))
+        );
+        // Fork exe plus resources, before first run creates data.
+        let fresh = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(fresh.path().join("resources")).unwrap();
+        assert_eq!(
+            Store::portable_root_for(&fresh.path().join("Rust Clash UI.exe")),
+            Some(fresh.path().join("data"))
+        );
+        // Upstream exe name with resources stays non-portable.
+        assert_eq!(
+            Store::portable_root_for(&fresh.path().join("clash-of-rust.exe")),
+            None
+        );
+    }
+
+    #[test]
+    fn copy_tree_skips_locks_and_never_overwrites() {
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        std::fs::write(source.path().join("settings.json"), b"new").unwrap();
+        std::fs::write(source.path().join("instance.lock"), b"").unwrap();
+        std::fs::create_dir_all(source.path().join("profiles")).unwrap();
+        std::fs::write(source.path().join("profiles/a.yaml"), b"a").unwrap();
+        std::fs::write(destination.path().join("settings.json"), b"keep").unwrap();
+        copy_tree(source.path(), destination.path()).unwrap();
+        assert_eq!(
+            std::fs::read(destination.path().join("settings.json")).unwrap(),
+            b"keep"
+        );
+        assert!(!destination.path().join("instance.lock").exists());
+        assert_eq!(
+            std::fs::read(destination.path().join("profiles/a.yaml")).unwrap(),
+            b"a"
+        );
+    }
+
     #[test]
     fn protection_accepts_presentation_changes_and_rejects_each_other_setting() {
         use crate::protection::{Previous, Protection};
