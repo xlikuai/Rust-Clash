@@ -519,6 +519,12 @@ msgstr "Show transfer rates in tray"
 msgid "连接显示进程"
 msgstr "Show process on connections"
 
+msgid "WebRTC 防泄露"
+msgstr "WebRTC leak protection"
+
+msgid "系统代理时禁止浏览器 UDP 直连泄露真实 IP，重启浏览器生效"
+msgstr "In system-proxy mode, stop browser UDP from leaking the real IP; restart the browser to apply"
+
 msgid "局域网共享"
 msgstr "LAN sharing"
 

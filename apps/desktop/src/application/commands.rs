@@ -17,6 +17,7 @@ pub(super) enum Action {
     CoreEngine(clash_client_core::config::CoreEngine),
     TraySpeed(bool),
     ConnectionProcess(bool),
+    WebrtcLeakProtection(bool),
     SetLanguage(LanguagePreference),
     UpdatePrereleases(bool),
     DnsOverride(bool),
@@ -344,6 +345,14 @@ pub(super) async fn execute(
             Action::ConnectionProcess(connection_process) => {
                 let settings = Settings {
                     connection_process,
+                    ..engine.settings.clone()
+                };
+                engine.save_settings(settings).await?;
+                Ok(String::new())
+            }
+            Action::WebrtcLeakProtection(webrtc_leak_protection) => {
+                let settings = Settings {
+                    webrtc_leak_protection,
                     ..engine.settings.clone()
                 };
                 engine.save_settings(settings).await?;

@@ -94,6 +94,21 @@ pub fn description() -> &'static str {
     native::description()
 }
 
+/// Apply or withdraw the browser WebRTC leak policy (Windows Chrome/Edge
+/// user policy). Other platforms have no equivalent user policy here;
+/// TUN mode captures UDP and does not need it.
+pub fn apply_webrtc_leak_policy(active: bool) -> Result<()> {
+    #[cfg(windows)]
+    {
+        windows::apply_webrtc_leak_policy(active)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = active;
+        Ok(())
+    }
+}
+
 pub fn network_helper_log() -> Option<std::path::PathBuf> {
     #[cfg(target_os = "macos")]
     {

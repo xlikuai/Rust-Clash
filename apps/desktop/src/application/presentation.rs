@@ -660,6 +660,11 @@ impl App {
             set_connection_process,
             self.settings.connection_process
         );
+        set!(
+            get_webrtc_leak_protection,
+            set_webrtc_leak_protection,
+            self.settings.webrtc_leak_protection
+        );
         text!(get_language, set_language, self.settings.language.tag());
         set!(
             get_update_prereleases,

@@ -62,6 +62,7 @@ pub const READABLE_SETTINGS: &[&str] = &[
     "core_engine",
     "tray_speed",
     "connection_process",
+    "webrtc_leak_protection",
     "update_prereleases",
     "update_check_interval_minutes",
     "mihomo_update_interval_minutes",
@@ -110,6 +111,7 @@ pub const MUTABLE_SETTINGS: &[&str] = &[
     "core_engine",
     "tray_speed",
     "connection_process",
+    "webrtc_leak_protection",
     "update_prereleases",
     "update_check_interval_minutes",
     "mihomo_update_interval_minutes",
@@ -270,6 +272,10 @@ pub fn effective_core_engine(settings: &Settings, root: Option<&Path>) -> CoreEn
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 fn is_zero_u32(value: &u32) -> bool {
     *value == 0
 }
@@ -312,6 +318,13 @@ pub struct Settings {
     /// Show the owning process on the connections page. Drives
     /// `find-process-mode: always` in the runtime configuration.
     pub connection_process: bool,
+    /// Block WebRTC STUN from leaking the real IP in system-proxy mode.
+    /// System proxy only carries HTTP/TCP; browser STUN is UDP and bypasses
+    /// it entirely, so on Windows this drives the Chrome/Edge
+    /// `WebRtcIPHandling=disable_non_proxied_udp` user policy while the
+    /// system proxy is active. TUN mode captures UDP and needs no policy.
+    #[serde(default = "default_true")]
+    pub webrtc_leak_protection: bool,
     pub update_prereleases: bool,
     pub update_check_interval_minutes: u32,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
@@ -385,6 +398,7 @@ impl Default for Settings {
             core_engine: CoreEngine::Mihomo,
             tray_speed: false,
             connection_process: true,
+            webrtc_leak_protection: true,
             update_prereleases: false,
             update_check_interval_minutes: 60,
             mihomo_update_interval_minutes: 0,
@@ -1892,6 +1906,17 @@ mod tests {
                 Some(mode)
             );
         }
+    }
+
+    #[test]
+    fn webrtc_leak_protection_defaults_on_for_old_settings() {
+        // Settings saved before the field existed must opt in, because
+        // system-proxy STUN leakage is the bug this fixes.
+        let settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(settings.webrtc_leak_protection);
+        let settings: Settings =
+            serde_json::from_str(r#"{"webrtc_leak_protection":false}"#).unwrap();
+        assert!(!settings.webrtc_leak_protection);
     }
 
     #[test]

@@ -314,7 +314,30 @@ CPU/内存最终状态（run `52152440300`，最后一版 `52234102398` 沿用�
 - 例外不变：TUN 受保护副本 `C:\Program Files\Rust Clash Network\`
   是 SYSTEM 内核隔离设计（§4.6），不随 portable 迁移。
 
-### 4.13 构建 workflow 与修复提交
+### 4.13 WebRTC 防泄露（系统代理模式）
+
+问题：系统代理模式下 WebRTC 测试显示真实 IP（STUN 服务器在中国），TUN 不泄露。
+根因不是规则缺失：系统代理（WinINet）只承载 HTTP/TCP，浏览器 STUN 是 UDP
+直连，根本不进 mihomo，注入 `DOMAIN-KEYWORD,stun,REJECT` /
+`DST-PORT,3478,REJECT` 等规则在系统代理模式下看不到这份流量、无从拦截；
+TUN 捕获全部 UDP 并经节点出站，所以不泄露。Clash Verge 系统代理不泄露
+通常是浏览器当时已有 WebRTC 策略/扩展或环境差异，非其规则之功。
+
+改法：设置 `webrtc_leak_protection`（默认开，旧配置无此字段也默认开，
+设置页「网络 → WebRTC 防泄露」可关）。系统代理激活期间，Windows 下写
+HKCU 用户策略 `Software\Policies\Google\Chrome` 与
+`Software\Policies\Microsoft\Edge` 的
+`WebRtcIPHandling=disable_non_proxied_udp`（无需管理员；用户已自设该值
+则不覆盖，撤除时只删我们写入的值）。切 TUN/关闭代理/退出软件时撤除，
+避免无代理时误伤通话。同步点：`Engine::sync_webrtc_policy`
+（切模式、启动恢复、保存设置后），平台函数
+`platform::apply_webrtc_leak_policy`（非 Windows 为空操作）。
+注意：策略需重启浏览器生效；Firefox 不读此策略，需其自身设置；
+代价是系统代理下 WebRTC UDP 被禁，网页通话可能降级或不可用，
+关掉开关或切 TUN 可恢复。不做 mihomo STUN REJECT 规则：对系统代理
+无效，对 TUN 又会误伤正常通话。
+
+### 4.14 构建 workflow 与修复提交
 
 `2341aaf8` 新增 workflow；`1adcee46`/`525df91e`/`33ef338d`/`765037af`/`06f0a228`
 为构建修复（GH_TOKEN、CRLF、去快照冻结、跳过不稳定测试）；

@@ -142,6 +142,11 @@ export component SettingsPage inherits PageSurface {
                             Toggle { checked: UiData.udp || UiData.protected; enabled: root.dns-locked; toggled(value) => { UiActions.dispatch(Intent.udp, value ? "true" : "false", ""); } }
                         }
                         Divider { }
+                        FormRow { title: @tr("WebRTC 防泄露");
+                            hint: @tr("系统代理时禁止浏览器 UDP 直连泄露真实 IP，重启浏览器生效");
+                            Toggle { checked: UiData.webrtc-leak-protection; enabled: !UiData.working && !UiData.protected && !UiData.protection-pending; toggled(value) => { UiActions.dispatch(Intent.webrtc-leak-protection, value ? "true" : "false", ""); } }
+                        }
+                        Divider { }
                         FormRow { title: @tr("局域网共享");
                             hint: !UiData.lan-sharing ? @tr("未开启")
                                 : UiData.protected ? @tr("Claude 保护期间暂停共享")

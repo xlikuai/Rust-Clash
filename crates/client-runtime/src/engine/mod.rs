@@ -1065,6 +1065,7 @@ impl Engine {
         self.subscription_updates.cancel();
         self.unreachable_recovery.cancel();
         platform::restore(&self.journal()).context("恢复系统代理失败，暂不停止内核以避免断网")?;
+        let _ = platform::apply_webrtc_leak_policy(false);
         self.stop_process().await
     }
 
@@ -1638,6 +1639,7 @@ impl Engine {
                 self.store.save_settings(&settings)?;
             }
             self.settings = settings;
+            self.sync_webrtc_policy();
             return Ok(());
         }
         // Detect occupied new ports before interrupting the current core.
@@ -1680,6 +1682,7 @@ impl Engine {
             }
             return Err(error.context("设置应用失败，已恢复旧端口与运行状态"));
         }
+        self.sync_webrtc_policy();
         Ok(())
     }
 
@@ -3033,6 +3036,22 @@ impl Engine {
         Ok(())
     }
 
+    /// Keep the browser WebRTC leak policy in step with the mode: active
+    /// only while the system proxy carries traffic, because STUN UDP
+    /// bypasses it and would reveal the real IP. TUN captures UDP, and
+    /// with the proxy off the policy would only break calls.
+    fn sync_webrtc_policy(&self) {
+        let active = self.settings.webrtc_leak_protection
+            && self.settings.proxy_mode == ProxyMode::System
+            && self.settings.claude_protection.is_none();
+        if let Err(error) = platform::apply_webrtc_leak_policy(active) {
+            append(
+                &self.logs,
+                format!("[客户端] WebRTC 防泄露策略应用失败：{error:#}"),
+            );
+        }
+    }
+
     /// Turn the proxy off for every app, including those that keep using the
     /// local port: the port stays open but connects directly.
     pub async fn disconnect_proxy(&mut self) -> Result<()> {
@@ -3149,6 +3168,7 @@ impl Engine {
             )));
         }
         self.settings = settings;
+        self.sync_webrtc_policy();
         if self.settings.routes_direct()
             && let Err(error) = self.api.close_proxied_connections().await
         {
@@ -3231,6 +3251,7 @@ impl Engine {
         self.proxy_mode(self.settings.proxy_mode)
             .await
             .context(NetworkStage("apply_proxy_mode", "应用代理模式失败"))?;
+        self.sync_webrtc_policy();
         Ok(())
     }
 
@@ -4059,6 +4080,7 @@ impl Drop for Engine {
         // Best-effort recovery also covers initialization/runtime errors. A failed
         // restore leaves its journal for the next launch.
         let _ = platform::restore(&self.journal());
+        let _ = platform::apply_webrtc_leak_policy(false);
         #[cfg(target_os = "macos")]
         let _ = platform::macos::service::protection_dns(false);
         if let Some(handle) = self.log_pump.take() {

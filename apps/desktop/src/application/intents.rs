@@ -339,6 +339,9 @@ impl App {
             Intent::ConnectionProcess => {
                 Message::Action(Action::ConnectionProcess(boolean(a)))
             }
+            Intent::WebrtcLeakProtection => {
+                Message::Action(Action::WebrtcLeakProtection(boolean(a)))
+            }
             Intent::Language => {
                 let Some(preference) = LanguagePreference::from_tag(a) else {
                     return Task::none();

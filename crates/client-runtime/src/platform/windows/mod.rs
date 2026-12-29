@@ -621,3 +621,40 @@ pub fn write(state: &ProxyState) -> Result<()> {
     }
     Ok(())
 }
+
+/// Browser user policies that stop WebRTC from leaking the real IP while
+/// the system proxy is active. The system proxy only carries HTTP/TCP;
+/// STUN is UDP straight from the browser and never reaches the core, so
+/// mihomo rules cannot intercept it in this mode. Chrome and Edge honour
+/// `WebRtcIPHandling=disable_non_proxied_udp` from HKCU policy, which
+/// needs no administrator rights. Only our own value is removed again;
+/// a value the user set themselves is left untouched.
+const WEBRTC_POLICY_KEYS: [&str; 2] = [
+    "Software\\Policies\\Google\\Chrome",
+    "Software\\Policies\\Microsoft\\Edge",
+];
+const WEBRTC_POLICY_VALUE: &str = "disable_non_proxied_udp";
+
+pub fn apply_webrtc_leak_policy(active: bool) -> Result<()> {
+    for path in WEBRTC_POLICY_KEYS {
+        if active {
+            let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(path)?;
+            // Respect a policy the user set themselves; only fill the gap.
+            if key.get_value::<String, _>("WebRtcIPHandling").is_err() {
+                key.set_value("WebRtcIPHandling", &WEBRTC_POLICY_VALUE)?;
+            }
+        } else if let Ok(key) =
+            RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(path, KEY_WRITE)
+        {
+            let existing = key.get_value::<String, _>("WebRtcIPHandling").ok();
+            if existing.as_deref() == Some(WEBRTC_POLICY_VALUE) {
+                match key.delete_value("WebRtcIPHandling") {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+    }
+    Ok(())
+}
